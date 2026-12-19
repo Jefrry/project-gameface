@@ -12,13 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from math import ceil
+
 from PIL import Image, ImageTk
 
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
+from src.performance import limits
 
 
 class CameraPreview(SafeDisposableFrame):
-    interval_ms = 67  # Round up to stay below 15 FPS.
+    interval_ms = ceil(1000 / limits.preview_fps)
     _preview_timer = None
 
     def enter(self):

@@ -17,6 +17,7 @@ import time
 from src.camera_manager import CameraManager
 from src.controllers import Keybinder, MouseController
 from src.detectors import FaceMesh
+from src.performance import limits
 
 
 class Pipeline:
@@ -55,7 +56,7 @@ class Pipeline:
         else:
             keys.cancel_timers()
 
-        interval = 1 / (30 if mouse.is_active.get() else 10)
+        interval = 1 / (limits.active_fps if mouse.is_active.get() else limits.paused_fps)
         if frame.number > self.last_number and now - self.last_sent >= interval - 1e-9:
             mesh.detect_frame(frame.image)
             self.last_number = frame.number

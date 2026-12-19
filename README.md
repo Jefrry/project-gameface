@@ -79,3 +79,22 @@ MediaPipe Face Landmark Detection API [Task Guide](https://developers.google.com
 ## Out-of-scope applications
 - Not intended for human life-critical decisions. 
 - Predicted face landmarks do not provide facial recognition or identification and do not store any unique face representation.
+## Frame rate limits
+
+Optionally create `configs/performance.json` in the project root or beside
+`run_app.exe` inside a folder named `configs`. Restart Gameface after editing.
+All profiles share these limits. Switching profiles keeps the current settings.
+
+```json
+{
+  "active_fps": 30,
+  "paused_fps": 10,
+  "preview_fps": 15
+}
+```
+
+The example shows the defaults for active face detection, paused detection
+(which checks for the resume gesture), and camera preview, respectively.
+Use whole numbers from 1 to 1000. Missing or invalid fields keep their defaults.
+A missing or unreadable file uses all defaults. Actual rates may be lower
+depending on camera speed, processing time and timer resolution.
