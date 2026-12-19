@@ -303,7 +303,8 @@ class FrameSelectGesture(SafeDisposableFrame):
             return
 
         if self.is_active:
-            self.update_volume_preview()
+            if self.winfo_viewable():
+                self.update_volume_preview()
             self.after(50, self.frame_loop)
         else:
             return

@@ -21,7 +21,7 @@ from src.utils.paths import resource_path
 
 from src.camera_manager import CameraManager
 from src.config_manager import ConfigManager
-from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
+from src.gui.frames.camera_preview import CameraPreview
 
 logger = logging.getLogger("PageSelectCamera")
 
@@ -31,7 +31,8 @@ CANVAS_HEIGHT = 240
 MAX_ROWS = 10
 
 
-class PageSelectCamera(SafeDisposableFrame):
+class PageSelectCamera(CameraPreview):
+    preview_size = (CANVAS_WIDTH, CANVAS_HEIGHT)
 
     def __init__(self, master, **kwargs):
         super().__init__(master, **kwargs)
@@ -123,27 +124,14 @@ class PageSelectCamera(SafeDisposableFrame):
         ConfigManager().apply_config()
         self.prev_radio_value = new_radio_value
 
-    def page_loop(self):
-        if self.is_destroyed:
-            return
-
-        if self.is_active:
-
-            frame_rgb = CameraManager().get_raw_frame()
-            # Assign ref to avoid garbage collected
-            self.new_photo = ImageTk.PhotoImage(
-                image=Image.fromarray(frame_rgb).resize((CANVAS_WIDTH,
-                                                         CANVAS_HEIGHT)))
-            self.canvas.itemconfig(self.canvas_im, image=self.new_photo)
-            self.canvas.update()
-
-            self.after(ConfigManager().config["tick_interval_ms"],
-                       self.page_loop)
+    def preview_frame(self):
+        camera = CameraManager()
+        if not camera.is_destroyed:
+            return camera.get_raw_frame()
 
     def enter(self):
         super().enter()
         self.load_initial_config()
-        self.after(1, self.page_loop)
 
     def refresh_profile(self):
         self.load_initial_config()

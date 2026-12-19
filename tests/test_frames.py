@@ -253,13 +253,32 @@ class CaptureTest(unittest.TestCase):
         self.assertTrue(np.any(preview[:108] != raw[:108]))
         self.assertIs(camera.get_debug_frame(), preview)
 
-    @patch("src.gui.frames.frame_cam_preview.ConfigManager")
-    @patch("src.gui.frames.frame_cam_preview.CameraManager")
-    def test_hidden_preview_skips_rendering_and_schedules_next_check(self, camera, config):
-        preview = Mock(is_destroyed=False, is_active=True)
-        preview.winfo_ismapped.return_value = False
-        camera.return_value.is_destroyed = False
-        config.return_value.config = {"tick_interval_ms": 16}
-        FrameCamPreview.camera_loop(preview)
-        camera.return_value.get_debug_frame.assert_not_called()
-        preview.after.assert_called_once_with(16, preview.camera_loop)
+    def test_preview_has_one_timer_and_skips_hidden_images(self):
+        from src.gui.pages.page_select_camera import PageSelectCamera
+
+        for widget in (FrameCamPreview, PageSelectCamera):
+            preview = object.__new__(widget)
+            preview.logger = Mock()
+            preview.load_initial_config = Mock()
+            preview.is_destroyed = False
+            preview.canvas = Mock()
+            preview.after = Mock(return_value="timer")
+            preview.after_cancel = Mock()
+            preview.render_preview = Mock()
+            preview.enter()
+            preview.enter()
+            preview.after.assert_called_once()
+            for visible in (True, False, True, False, True):
+                preview.canvas.winfo_viewable.return_value = visible
+                delay, callback = preview.after.call_args.args
+                self.assertGreaterEqual(delay, 67)
+                preview.after.reset_mock()
+                preview.render_preview.reset_mock()
+                callback()
+                self.assertEqual(preview.render_preview.call_count, int(visible))
+                preview.after.assert_called_once()
+            preview.leave()
+            preview.after_cancel.assert_called_once_with("timer")
+            preview.enter()
+            preview.destroy()
+            self.assertEqual(preview.after_cancel.call_count, 2)
