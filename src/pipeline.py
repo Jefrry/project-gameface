@@ -27,6 +27,8 @@ class Pipeline:
 
         self.loss_deadline = None
         self.generation = None
+        self.detector_deadline = None
+        self.retry_detector_at = None
         self.last_number = -1
         self.last_sent = float("-inf")
         self.last_face = float("-inf")
@@ -41,6 +43,7 @@ class Pipeline:
         if active == self.control_active:
             return
         self.control_active = active
+        self.detector_deadline = None
         mouse.sync_movement(reset=True)
         self.loss_deadline = None
         self.last_face = float("-inf")
@@ -61,6 +64,7 @@ class Pipeline:
                 keys.release_all()
                 self.loss_deadline = None
             self.generation = frame.generation
+            self.detector_deadline = None
             self.last_number = -1
             mesh.reset_stream()
             keys.cancel_timers()
@@ -69,6 +73,13 @@ class Pipeline:
         if frame.offline:
             return
 
+        fresh = frame.number > self.last_number
+        if self.retry_detector_at is not None:
+            if not fresh or now < self.retry_detector_at:
+                return
+            if not self._restart_detector(mesh, now, frame.number):
+                return
+
         # Expire before processing a return, even if no tick ran at the deadline.
         if self.loss_deadline is not None and now >= self.loss_deadline - 1e-9:
             keys.release_all()
@@ -76,6 +87,7 @@ class Pipeline:
 
         # Drain the detector independently of capture and the submission limit.
         if mesh.consume_result():
+            self.detector_deadline = now + .3
             if mesh.get_landmarks() is None:
                 if self.last_face != float("-inf"):
                     mouse.stop_motion()
@@ -89,16 +101,44 @@ class Pipeline:
                 keys.act(mesh.get_blendshapes())
                 if was_active and self.control_active:
                     mouse.act(mesh.get_track_loc(), mesh.processed_ms)
+        elif self._detector_stalled(now, fresh):
+            mouse.stop_motion()
+            keys.release_all()
+            self.loss_deadline = None
+            self.last_face = float("-inf")
+            camera.set_preview_target(frame.generation, None)
+            if not self._restart_detector(mesh, now, frame.number):
+                return
 
         if now - self.last_face < .3:
             keys.tick_timers()
         else:
             keys.cancel_timers()
 
-        interval = 1 / (limits.active_fps if mouse.is_active.get() else limits.paused_fps)
-        if frame.number > self.last_number and now - self.last_sent >= interval - 1e-9:
+        if fresh and now - self.last_sent >= self._interval() - 1e-9:
             mesh.detect_frame(frame.image)
+            if self.detector_deadline is None:
+                self.detector_deadline = now + .3
             self.last_number = frame.number
             self.last_sent = now
 
         camera.set_preview_target(frame.generation, mesh.get_track_loc())
+
+    @staticmethod
+    def _interval():
+        return 1 / (limits.active_fps if MouseController().is_active.get() else limits.paused_fps)
+
+    def _detector_stalled(self, now, fresh):
+        if self.detector_deadline is None or now < self.detector_deadline - 1e-9:
+            return False
+        # The deadline can fall between two successive submissions.
+        return fresh or now - self.last_sent < self._interval()
+
+    def _restart_detector(self, mesh, now, number):
+        self.detector_deadline = None
+        if mesh.restart():
+            self.retry_detector_at = None
+            return True
+        self.last_number = number
+        self.retry_detector_at = now + 1
+        return False

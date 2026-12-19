@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from queue import Empty, SimpleQueue
+from threading import Thread
 import logging
 import time
 
@@ -47,10 +48,10 @@ class FaceMesh(metaclass=Singleton):
         self.smooth_blendshapes = None
         self.model = None
         self.latest_time_ms = 0
-        self.is_started = False
+        self.closing = None
 
     def start(self):
-        if not self.is_started:
+        if self.model is None:
             logger.info("Start FaceMesh singleton")
             # In Windows, needs to open buffer directly
             with open(MP_TASK_FILE, mode="rb") as f:
@@ -63,9 +64,32 @@ class FaceMesh(metaclass=Singleton):
                 running_mode=mp.tasks.vision.RunningMode.LIVE_STREAM,
                 num_faces=1,
                 result_callback=self.mp_callback)
+            self.calc_smooth_kernel()
             self.model = vision.FaceLandmarker.create_from_options(options)
 
-            self.calc_smooth_kernel()
+    def restart(self) -> bool:
+        self.reset_stream()
+        if self.model is not None:
+            # Native close may wait for a stalled graph. Keep Tk responsive
+            # and allow at most one outstanding close.
+            if self.closing is not None and self.closing.is_alive():
+                return False
+            self.closing = Thread(target=self._close_model, args=(self.model,), daemon=True)
+            self.closing.start()
+            self.model = None
+        try:
+            self.start()
+        except Exception:
+            logger.exception("Could not restart face detector")
+            return False
+        return True
+
+    @staticmethod
+    def _close_model(model):
+        try:
+            model.close()
+        except Exception:
+            logger.exception("Could not close stalled face detector")
 
     def calc_smooth_kernel(self):
         # Match the mean age of the original Hamming window at the measured

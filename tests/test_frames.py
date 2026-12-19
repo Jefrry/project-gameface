@@ -64,6 +64,16 @@ class PipelineTest(unittest.TestCase):
                     pipeline.pipeline_tick(3)
                     self.assertEqual(detect.call_count, count)
 
+    def test_detector_deadline_between_submissions(self):
+        pipeline = Pipeline()
+        for i, now in enumerate((0, .1, .2, .299)):
+            self.CameraManager.latest_frame.return_value = Frame(i, 0, self.image)
+            pipeline.pipeline_tick(now)
+        self.FaceMesh.restart.assert_not_called()
+        pipeline.pipeline_tick(.3)
+        self.FaceMesh.restart.assert_called_once()
+        self.assertEqual(self.FaceMesh.detect_frame.call_count, 4)
+
     def test_latest_frame_and_result_without_next_capture(self):
         pipeline = Pipeline()
         for i in range(5):
@@ -126,6 +136,22 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(self.mesh.get_blendshapes()[0], .1)
         self.publish(50, .2)
         self.assertFalse(self.mesh.consume_result())
+
+    @patch("src.detectors.facemesh.vision.FaceLandmarker.create_from_options")
+    def test_failed_restart_rejects_late_callbacks_until_fresh_result(self, create):
+        create.side_effect = [RuntimeError("unavailable"), Mock()]
+        self.mesh.model = Mock()
+        self.mesh.latest_time_ms = 25
+        self.publish(20, .9)
+        with self.assertLogs("FaceMesh", level="ERROR"):
+            self.assertFalse(self.mesh.restart())
+        self.publish(25, .9)
+        self.assertFalse(self.mesh.consume_result())
+        self.assertTrue(self.mesh.restart())
+        self.publish(25, .9)
+        self.publish(50, .1)
+        self.assertTrue(self.mesh.consume_result())
+        self.assertEqual(self.mesh.get_blendshapes()[0], .1)
 
     def test_same_smoothing_over_same_elapsed_time(self):
         def step(times):
@@ -191,7 +217,7 @@ class CommandTest(unittest.TestCase):
                 self.camera = instance
                 instance.latest_frame.return_value = Frame(-1, 0, None)
             if name == "FaceMesh":
-                mesh = instance
+                self.mesh = mesh = instance
         pipeline = Pipeline()
 
         def step(now, face, scores=None):
@@ -201,6 +227,57 @@ class CommandTest(unittest.TestCase):
             mesh.get_blendshapes.return_value = np.ones(52) if scores is None else scores
             pipeline.pipeline_tick(now)
         return step
+
+    def test_detector_timeout_releases_before_restart_and_rearms(self):
+        self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
+        self.config.mouse_bindings = {"Mouth left": ["mouse", "left", .5, "single"]}
+        step = self.make_step()
+
+        def restart():
+            self.pydirectinput.keyUp.assert_called_once_with("w")
+            self.pydirectinput.mouseUp.assert_called_once_with(button="left")
+            self.mouse.stop_motion.assert_called_once()
+            return True
+
+        self.mesh.restart.side_effect = restart
+        for i in range(9):
+            self.camera.latest_frame.return_value = Frame(i, 0, None)
+            step(i / 10, True if i <= 5 else None)
+        self.mesh.restart.assert_called_once()
+        step(.81, True)
+        self.pydirectinput.keyDown.assert_called_once_with("w")
+        step(.85, True, np.zeros(52))
+        step(.9, True)
+        self.assertEqual(self.pydirectinput.keyDown.call_count, 2)
+
+    def test_no_face_results_and_stalled_capture_do_not_restart_detector(self):
+        self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
+        step = self.make_step()
+        for i in range(6):
+            self.camera.latest_frame.return_value = Frame(i, 0, None)
+            step(i / 10, i == 0)
+        self.pydirectinput.keyUp.assert_called_once_with("w")
+        step(1., None)
+        self.mesh.restart.assert_not_called()
+
+    def test_failed_detector_restart_on_pause_waits_for_fresh_resume(self):
+        self.mouse.is_active.get.return_value = False
+        self.config.mouse_bindings = {"Mouth left": ["mouse", "pause", .5, "single"]}
+        step = self.make_step()
+        self.mesh.restart.side_effect = [False, True]
+        for i in range(13):
+            self.camera.latest_frame.return_value = Frame(i, 0, None)
+            step(i / 10, True if i > 3 else None)
+        self.mesh.restart.assert_called_once()
+        self.assertEqual(self.mesh.detect_frame.call_count, 3)
+        self.camera.latest_frame.return_value = Frame(13, 0, None)
+        step(1.3, None)
+        self.assertEqual(self.mesh.restart.call_count, 2)
+        step(1.4, True)
+        self.mouse.toggle_active.assert_not_called()
+        step(1.5, True, np.zeros(52))
+        step(1.6, True)
+        self.mouse.toggle_active.assert_called_once()
 
     def test_stalled_capture_releases_at_deadline_and_requires_new_gesture(self):
         self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
