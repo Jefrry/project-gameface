@@ -200,18 +200,19 @@ class CommandTest(unittest.TestCase):
         self.keys.init_states()
 
     def test_profile_switch_releases_identical_bindings_and_rearms(self):
+        self.config.mouse_bindings = {"browInnerUp": ["mouse", "left", .5, "single"]}
         self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
         profiles = object.__new__(ConfigManager)
         profiles.curr_profile_name = Mock()
         profiles.config = dict(self.config.config, use_transformation_matrix=False)
         profiles.keyboard_bindings = self.config.keyboard_bindings
-        profiles.mouse_bindings = {}
+        profiles.mouse_bindings = self.config.mouse_bindings
         self.ConfigManager.return_value = self.config = profiles
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name)
         (path / "keyboard_bindings.json").write_text(json.dumps(profiles.keyboard_bindings))
-        (path / "mouse_bindings.json").write_text("{}")
+        (path / "mouse_bindings.json").write_text(json.dumps(profiles.mouse_bindings))
 
         def load(enabled):
             config = dict(profiles.config, use_transformation_matrix=enabled)
@@ -228,11 +229,13 @@ class CommandTest(unittest.TestCase):
         self.pydirectinput.keyUp.assert_called_once_with("w")
         self.mesh.restart.assert_not_called()
         step(.6, True)
+        self.pydirectinput.click.assert_called_once()
         self.pydirectinput.keyDown.assert_called_once()
         step(.7, True, np.zeros(52))
         step(.8, True)
         step(1.31, True)
         self.assertEqual(self.pydirectinput.keyDown.call_count, 2)
+        self.assertEqual(self.pydirectinput.click.call_count, 2)
         for enabled in (True, False):
             load(enabled)
         self.assertEqual(self.mesh.restart.call_count, 2)
@@ -333,6 +336,7 @@ class CommandTest(unittest.TestCase):
         self.mouse.toggle_active.assert_called_once()
 
     def test_stalled_capture_releases_at_deadline_and_requires_new_gesture(self):
+        self.config.mouse_bindings = {"browInnerUp": ["mouse", "left", .5, "single"]}
         self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
         step = self.make_step()
         frame = Frame(1, 0, None, captured_at=1.)
@@ -346,10 +350,12 @@ class CommandTest(unittest.TestCase):
         self.pydirectinput.keyUp.assert_called_once_with("w")
         self.camera.latest_frame.return_value = Frame(2, 1, None, captured_at=1.4)
         step(1.4, True)
+        self.pydirectinput.click.assert_called_once()
         self.pydirectinput.keyDown.assert_called_once_with("w")
         step(1.5, True, np.zeros(52))
         step(1.6, True)
         self.assertEqual(self.pydirectinput.keyDown.call_count, 2)
+        self.assertEqual(self.pydirectinput.click.call_count, 2)
 
     def test_offline_during_pause_requires_fresh_resume_edge(self):
         self.config.mouse_bindings = {"Mouth left": ["mouse", "pause", .5, "single"]}
@@ -376,6 +382,32 @@ class CommandTest(unittest.TestCase):
         self.pydirectinput.mouseUp.assert_called_once_with(button="left")
         step(1., None)
         self.pydirectinput.mouseUp.assert_called_once_with(button="left")
+
+    def test_short_loss_suspends_repeat_without_releasing_w(self):
+        self.config.keyboard_bindings = {
+            "cheekPuff": ["keyboard", "w", .5, "single"],
+            "eyeLookDownLeft": ["keyboard", "e", .5, "single", False, 100],
+        }
+        step = self.make_step()
+        step(0, True)
+        step(.05, False)
+        step(.11, None)
+        step(.21, False)
+        self.pydirectinput.press.assert_called_once_with("e")
+        step(.25, True)
+        self.pydirectinput.keyDown.assert_called_once_with("w")
+        self.pydirectinput.keyUp.assert_not_called()
+
+    def test_raised_brow_after_long_loss_requires_a_new_edge(self):
+        self.config.mouse_bindings = {"browInnerUp": ["mouse", "left", .5, "single"]}
+        step = self.make_step()
+        step(0, True, np.zeros(52))
+        step(.1, False)
+        step(.6, True)
+        self.pydirectinput.click.assert_not_called()
+        step(.7, True, np.zeros(52))
+        step(.8, True)
+        self.pydirectinput.click.assert_called_once()
 
     def test_short_loss_rechecks_hold_without_repressing(self):
         self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
