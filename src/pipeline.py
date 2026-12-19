@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import logging
+import time
 
 from src.camera_manager import CameraManager
 from src.controllers import Keybinder, MouseController
@@ -23,26 +24,41 @@ class Pipeline:
     def __init__(self):
         logging.info("Init Pipeline")
 
-    def pipeline_tick(self) -> None:
+        self.generation = None
+        self.last_number = -1
+        self.last_sent = float("-inf")
+        self.last_face = float("-inf")
 
-        frame_rgb = CameraManager().get_raw_frame()
+    def pipeline_tick(self, now=None) -> None:
+        now = time.perf_counter() if now is None else now
+        camera, mesh = CameraManager(), FaceMesh()
+        mouse, keys = MouseController(), Keybinder()
+        frame = camera.latest_frame()
+        if frame.generation != self.generation:
+            self.generation = frame.generation
+            self.last_number = -1
+            mesh.reset_stream()
+            keys.cancel_timers()
+            self.last_face = float("-inf")
 
-        # Detect landmarks (async) and save in it's buffer
-        FaceMesh().detect_frame(frame_rgb)
+        # Drain the detector independently of capture and the submission limit.
+        if mesh.consume_result():
+            if mesh.get_landmarks() is None:
+                keys.cancel_timers()
+            else:
+                self.last_face = now
+                mouse.act(mesh.get_track_loc())
+                keys.act(mesh.get_blendshapes())
 
-        # Get facial landmarks
-        landmarks = FaceMesh().get_landmarks()
-        if (landmarks is None):
-            CameraManager().draw_overlay(track_loc=None)
-            return
+        if now - self.last_face < .3:
+            keys.tick_timers()
+        else:
+            keys.cancel_timers()
 
-        # Control mouse position
-        track_loc = FaceMesh().get_track_loc()
-        MouseController().act(track_loc)
+        interval = 1 / (30 if mouse.is_active.get() else 10)
+        if frame.number > self.last_number and now - self.last_sent >= interval - 1e-9:
+            mesh.detect_frame(frame.image.copy())
+            self.last_number = frame.number
+            self.last_sent = now
 
-        # Control keyboard
-        blendshape_values = FaceMesh().get_blendshapes()
-        Keybinder().act(blendshape_values)
-
-        # Draw frame overlay
-        CameraManager().draw_overlay(track_loc)
+        camera.draw_overlay(mesh.get_track_loc())

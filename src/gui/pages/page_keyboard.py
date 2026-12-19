@@ -619,7 +619,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
                 continue
 
             bs_idx = shape_list.blendshape_indices[div["selected_gesture"]]
-            bs_value = bs[bs_idx]
+            bs_value = 0.0 if bs is None else bs[bs_idx]
             div["volume_bar"].set(bs_value)
 
             slider_value = div["slider"].get() / 100

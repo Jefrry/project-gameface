@@ -36,6 +36,8 @@ class Keybinder(metaclass=Singleton):
 
     def __init__(self) -> None:
         logger.info("Intialize Keybinder singleton")
+        self.repeats = {}
+        self.pending_hold = None
         self.top_count = 0
         self.triggered = False
         self.start_hold_ts = math.inf
@@ -56,6 +58,7 @@ class Keybinder(metaclass=Singleton):
         """Re initializes the state of the keybinder.
            If new keybinds are added.
         """
+        self.cancel_timers()
         # Preserve existing key states to avoid releasing held keys
         old_key_states = getattr(self, 'key_states', {})
         
@@ -121,21 +124,18 @@ class Keybinder(metaclass=Singleton):
             if (val > thres):
                 if not self.key_states[state_name]:
                     pydirectinput.click(button=action)
-                    self.start_hold_ts = time.time()
+                    self.start_hold_ts = time.perf_counter()
 
                 self.key_states[state_name] = True
 
-                if not self.holding and (
-                    ((time.time() - self.start_hold_ts) * 1000) >=
-                        ConfigManager().config["hold_trigger_ms"]):
-
-                    pydirectinput.mouseDown(button=action)
-                    self.holding = True
+                if not self.holding:
+                    self.pending_hold = action
 
             elif (val < thres) and (self.key_states[state_name] is True):
 
                 self.key_states[state_name] = False
 
+                self.pending_hold = None
                 if self.holding:
                     pydirectinput.mouseUp(button=action)
                     self.holding = False
@@ -163,23 +163,34 @@ class Keybinder(metaclass=Singleton):
                 pydirectinput.keyUp(keysym)
                 self.key_states[state_name] = False
         else:
-            # Throttled mode: single press with cooldown between activations
-            current_time = time.time() * 1000  # Convert to milliseconds
-            
             if val > thres:
-                # Gesture is active - check if enough time has passed since last press
-                last_press_time = self.last_key_press_time.get(state_name, 0)
-                time_since_last_press = current_time - last_press_time
-                
-                if time_since_last_press >= throttle_time_ms:
-                    # Time has passed, trigger key press
-                    logger.info(f"THROTTLE press: {keysym}, val={val:.3f}, throttle={throttle_time_ms}ms")
-                    pydirectinput.press(keysym)
-                    self.last_key_press_time[state_name] = current_time
-                    self.key_states[state_name] = True
+                self.repeats[keysym] = throttle_time_ms
             else:
-                # Gesture is not active
+                self.repeats.pop(keysym, None)
                 self.key_states[state_name] = False
+
+    def cancel_timers(self):
+        self.repeats.clear()
+        self.pending_hold = None
+
+    def tick_timers(self):
+        if not self.repeats and self.pending_hold is None:
+            return
+        if not MouseController().is_active.get():
+            self.cancel_timers()
+            return
+        now = time.perf_counter()
+        if self.pending_hold is not None and (
+                (now - self.start_hold_ts) * 1000 >= ConfigManager().config["hold_trigger_ms"]):
+            pydirectinput.mouseDown(button=self.pending_hold)
+            self.holding = True
+            self.pending_hold = None
+        for key, interval in self.repeats.items():
+            previous = self.last_key_press_time.get(key, -math.inf)
+            if (now - previous) * 1000 >= interval:
+                pydirectinput.press(key)
+                self.last_key_press_time[key] = now
+                self.key_states["keyboard_" + key] = True
 
     def act(self, blendshape_values) -> dict:
         """Trigger devices action base on blendshape values

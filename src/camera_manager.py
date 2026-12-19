@@ -17,6 +17,7 @@ import logging
 import threading
 import time
 from threading import Thread
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -44,6 +45,12 @@ def add_overlay(background, overlay, x, y, width, height):
     return background
 
 
+class Frame(NamedTuple):
+    number: int
+    generation: int
+    image: np.ndarray
+
+
 class CameraManager(metaclass=Singleton):
 
     def __init__(self):
@@ -67,7 +74,7 @@ class CameraManager(metaclass=Singleton):
 
         # Use dict for pass as reference
         self.frame_buffers = {
-            "raw": self.placeholder_im,
+            "raw": Frame(-1, 0, self.placeholder_im),
             "debug": self.placeholder_im
         }
         self.is_active = False
@@ -94,13 +101,14 @@ class CameraManager(metaclass=Singleton):
 
     def pick_camera(self, camera_id: int) -> None:
         logger.info(f"Swapping to camera id: {camera_id}")
-        # Assign to ref
-        self.frame_buffers["raw"] = self.placeholder_im
-        self.frame_buffers["debug"] = self.placeholder_im
         self.thread_cameras.pick_camera(camera_id)
+        self.frame_buffers["debug"] = self.placeholder_im
+
+    def latest_frame(self) -> Frame:
+        return self.frame_buffers["raw"]
 
     def get_raw_frame(self):
-        return self.frame_buffers["raw"].copy()
+        return self.latest_frame().image.copy()
 
     def get_debug_frame(self):
         return self.frame_buffers["debug"]
@@ -121,7 +129,7 @@ class CameraManager(metaclass=Singleton):
         if not self.is_active:
             return
 
-        self.frame_buffers["debug"] = self.frame_buffers["raw"].copy()
+        self.frame_buffers["debug"] = self.latest_frame().image.copy()
 
         # Disabled
         if not MouseController().is_active.get():
@@ -166,6 +174,10 @@ class ThreadCameras():
     def __init__(self, frame_buffers: dict):
         logger.info("Intializing Threadcamera")
         self.lock = threading.Lock()
+        self.generation = 0
+        self.pending_camera = None
+        self.sequence = 0
+        self.placeholder = frame_buffers["raw"].image
         self.pool = futures.ThreadPoolExecutor(max_workers=8)
         self.stop_flag = threading.Event()
         self.assign_done_flag = threading.Event()
@@ -218,6 +230,12 @@ class ThreadCameras():
             logger.error(f"Camera {new_id} not found")
             return
 
+        with self.lock:
+            self.generation += 1
+            self.frame_buffers["raw"] = Frame(-1, self.generation, self.placeholder)
+            self.curr_id = self.pending_camera = new_id
+
+    def _select_camera(self, new_id):
         for cam_id, _ in self.caps.items():
             if cam_id == new_id:
                 if self.caps[new_id] is not None:
@@ -227,8 +245,6 @@ class ThreadCameras():
                 if self.caps[cam_id] is not None:
                     self.caps[cam_id].release()
                 self.caps[cam_id] = None
-
-        self.curr_id = new_id
 
     def release_all_cameras(self):
         if self.caps is not None:
@@ -249,17 +265,25 @@ class ThreadCameras():
                 time.sleep(1)
                 continue
 
-            if (self.curr_id in self.caps) and (self.caps[self.curr_id]
-                                                is not None):
-                ret, frame = self.caps[self.curr_id].read()
-                cv2.waitKey(1)
-                if not ret:
-                    logger.error("No frame returned")
-                    time.sleep(1)
-                    continue
-            else:
-                time.sleep(1)
+            with self.lock:
+                generation = self.generation
+                camera_id = self.curr_id
+                requested = self.pending_camera
+                self.pending_camera = None
+            # Only the capture thread opens, reads and releases devices.
+            if requested is not None:
+                self._select_camera(requested)
+            camera = self.caps.get(camera_id)
+            if camera is None:
+                stop_flag.wait(1)
                 continue
+            ret, frame = camera.read()
+            if not ret:
+                logger.error("No frame returned")
+                stop_flag.wait(1)
+                continue
+            self.sequence += 1
+            cv2.waitKey(1)
 
             frame.flags.writeable = False
             h, w, _ = frame.shape
@@ -277,7 +301,10 @@ class ThreadCameras():
                                    (ConfigManager().config["fix_width"],
                                     ConfigManager().config["fix_height"]))
             frame = cv2.flip(frame, 1)
-            self.frame_buffers["raw"] = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            with self.lock:
+                if self.generation == generation:
+                    self.frame_buffers["raw"] = Frame(self.sequence, generation, rgb)
 
         return
 
