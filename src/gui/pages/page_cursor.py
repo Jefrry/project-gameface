@@ -292,6 +292,7 @@ class PageCursor(SafeDisposableScrollableFrame):
         new_value = self.enable_mouse_var.get()
         ConfigManager().set_temp_config(field="enable_mouse_movement", value=new_value)
         ConfigManager().apply_config()
+        MouseController().sync_movement()
         # Sliders are disabled when enable_mouse_var is True
         self.inner_frame.set_sliders_enabled(new_value)
 

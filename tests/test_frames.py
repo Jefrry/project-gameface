@@ -159,6 +159,7 @@ class CommandTest(unittest.TestCase):
             self.mouse.toggle_active.assert_called_once()
 
     def test_timers_run_between_results_and_stop_on_release(self):
+        self.config.config["enable_mouse_movement"] = False
         self.config.keyboard_bindings = {"browInnerUp": ["keyboard", "e", .5, "single", False, 100]}
         self.config.mouse_bindings = {"Mouth left": ["mouse", "left", .5, "single"]}
         self.time.perf_counter.return_value = 1.

@@ -47,7 +47,7 @@ class Pipeline:
                 keys.cancel_timers()
             else:
                 self.last_face = now
-                mouse.act(mesh.get_track_loc())
+                mouse.act(mesh.get_track_loc(), mesh.processed_ms)
                 keys.act(mesh.get_blendshapes())
 
         if now - self.last_face < .3:

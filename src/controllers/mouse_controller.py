@@ -24,6 +24,7 @@ import pyautogui
 import src.utils as utils
 from src.accel_graph import SigmoidAccel
 from src.config_manager import ConfigManager
+from src.detectors import FaceMesh
 from src.singleton_meta import Singleton
 
 logger = logging.getLogger("MouseController")
@@ -43,40 +44,40 @@ class MouseController(metaclass=Singleton):
         self.prev_y = 0
         self.curr_track_loc = None
         self.smooth_kernel = None
-        self.delay_count = 0
-        self.top_count = 0
+        self.condition = threading.Condition()
+        self.smoothing_ticks_left = 0
+        self.next_tick = 0
+        self.enabled = False
         self.is_started = False
         self.is_destroyed = False
-        self.stop_flag = None
         self.is_active = None
 
     def start(self):
         if not self.is_started:
             logger.info("Start MouseController singleton")
+            self.is_destroyed = False
             # Trackpoint buffer x, y
             self.buffer = np.zeros([N_BUFFER, 2])
             self.accel = SigmoidAccel()
             self.pool = futures.ThreadPoolExecutor(max_workers=1)
             self.screen_w, self.screen_h = pyautogui.size()
-            self.calc_smooth_kernel()
 
             self.is_active = tk.BooleanVar()
             self.is_active.set(ConfigManager().config["auto_play"])
 
-            self.stop_flag = threading.Event()
+            self.profile = ConfigManager().curr_profile_name
+            self.profile_trace = self.profile.trace_add("write", self._profile_changed)
+            self.sync_movement(reset=True)
             self.pool.submit(self.main_loop)
             self.is_started = True
 
     def calc_smooth_kernel(self):
+        with self.condition:
+            self._update_kernel()
+
+    def _update_kernel(self):
         new_pointer_smooth = ConfigManager().config["pointer_smooth"]
-        if self.smooth_kernel is None:
-            self.smooth_kernel = utils.calc_smooth_kernel(new_pointer_smooth)
-
-        elif new_pointer_smooth != len(self.smooth_kernel):
-            self.smooth_kernel = utils.calc_smooth_kernel(new_pointer_smooth)
-
-        else:
-            pass
+        self.smooth_kernel = utils.calc_smooth_kernel(new_pointer_smooth)
 
     def asymmetry_scale(self, vel_x, vel_y):
         if vel_x > 0:
@@ -91,60 +92,78 @@ class MouseController(metaclass=Singleton):
 
         return vel_x, vel_y
 
-    def act(self, track_loc: npt.ArrayLike):
-        self.curr_track_loc = track_loc
+    def _profile_changed(self, *_):
+        self.sync_movement(reset=True)
+
+    def sync_movement(self, reset=False):
+        # Read Tk state only on the GUI thread.
+        enabled = self.is_active.get() and ConfigManager().config.get("enable_mouse_movement", True)
+        with self.condition:
+            if reset or enabled != self.enabled:
+                self._update_kernel()
+                self.discard_through_ms = FaceMesh().latest_time_ms
+                self.enabled = enabled
+                self.curr_track_loc = None
+                self.smoothing_ticks_left = 0
+                self.next_tick = 0
+                self.condition.notify()
+
+    def act(self, track_loc: npt.ArrayLike, timestamp_ms=None):
+        with self.condition:
+            if self.is_destroyed or not self.enabled or track_loc is None:
+                return
+            if timestamp_ms is not None and timestamp_ms <= self.discard_through_ms:
+                return
+            if self.curr_track_loc is None:
+                # Seed synchronously so even back-to-back samples keep the anchor.
+                self.buffer[:] = track_loc
+                self.prev_x, self.prev_y = track_loc
+            else:
+                # Finish the smoothing window, then sleep until the next sample.
+                self.smoothing_ticks_left = len(self.smooth_kernel)
+                self.condition.notify()
+            self.curr_track_loc = track_loc
 
     def main_loop(self) -> None:
-        """ Separate thread for mouse controller          
-        """
+        with self.condition:
+            while not self.is_destroyed:
+                if not self.smoothing_ticks_left:
+                    self.condition.wait()
+                    continue
+                delay = self.next_tick - time.perf_counter()
+                if delay > 0:
+                    self.condition.wait(delay)
+                    continue
+                self._move()
+                self.smoothing_ticks_left -= 1
+                self.next_tick = time.perf_counter() + ConfigManager().config["tick_interval_ms"] / 1000
 
-        if self.is_destroyed:
-            return
+    def _move(self):
+        self.buffer = np.roll(self.buffer, shift=-1, axis=0)
+        self.buffer[-1] = self.curr_track_loc
 
-        while not self.stop_flag.is_set():
-            if not self.is_active.get():
-                time.sleep(0.001)
-                continue
+        # Get latest x, y and smooth.
+        smooth_px, smooth_py = utils.apply_smoothing(
+            self.buffer, self.smooth_kernel)
 
-            enable_mouse_movement = ConfigManager().config.get("enable_mouse_movement", True)
-            if not enable_mouse_movement:
-                time.sleep(0.001)
-                continue
+        vel_x = smooth_px - self.prev_x
+        vel_y = smooth_py - self.prev_y
 
-            self.buffer = np.roll(self.buffer, shift=-1, axis=0)
-            self.buffer[-1] = self.curr_track_loc
+        self.prev_x = smooth_px
+        self.prev_y = smooth_py
 
-            # Get latest x, y and smooth.
-            smooth_px, smooth_py = utils.apply_smoothing(
-                self.buffer, self.smooth_kernel)
+        vel_x, vel_y = self.asymmetry_scale(vel_x, vel_y)
 
-            vel_x = smooth_px - self.prev_x
-            vel_y = smooth_py - self.prev_y
+        if ConfigManager().config["mouse_acceleration"]:
+            vel_x *= self.accel(vel_x)
+            vel_y *= self.accel(vel_y)
 
-            self.prev_x = smooth_px
-            self.prev_y = smooth_py
-
-            # In delay state
-            self.delay_count += 1
-            if self.delay_count < N_BUFFER:
-                time.sleep(0.001)
-                continue
-
-            vel_x, vel_y = self.asymmetry_scale(vel_x, vel_y)
-
-            if ConfigManager().config["mouse_acceleration"]:
-                vel_x *= self.accel(vel_x)
-                vel_y *= self.accel(vel_y)
-
-            # pydirectinput is not working here
-            pyautogui.move(xOffset=vel_x, yOffset=vel_y)
-
-            time.sleep(ConfigManager().config["tick_interval_ms"] / 1000)
+        # pydirectinput is not working here
+        pyautogui.move(xOffset=vel_x, yOffset=vel_y)
 
     def set_active(self, flag: bool) -> None:
         self.is_active.set(flag)
-        if flag:
-            self.delay_count = 0
+        self.sync_movement()
 
     def toggle_active(self):
         logging.info("Toggle active")
@@ -152,8 +171,11 @@ class MouseController(metaclass=Singleton):
         self.set_active(not curr_state)
 
     def destroy(self):
-        if self.is_active is not None:
+        with self.condition:
+            self.is_destroyed = True
+            self.condition.notify()
+        if self.is_started:
+            self.profile.trace_remove("write", self.profile_trace)
+            self.pool.shutdown(wait=True)
             self.is_active.set(False)
-        if self.stop_flag is not None:
-            self.stop_flag.set()
-        self.is_destroyed = True
+            self.is_started = False
