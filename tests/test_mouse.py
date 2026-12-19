@@ -54,6 +54,14 @@ class MouseTest(unittest.TestCase):
         self.assertTrue(self.moved.wait(.5))
         self.pyautogui.move.assert_called_once_with(xOffset=3, yOffset=-2)
 
+    def test_face_return_anchors_at_new_position(self):
+        self.mouse.act((900, 600))
+        self.mouse.stop_motion()
+        self.mouse.act((10, 20))
+        self.mouse.act((13, 18))
+        self.assertTrue(self.moved.wait(.5))
+        self.pyautogui.move.assert_called_once_with(xOffset=3, yOffset=-2)
+
     def test_profile_change_discards_old_position(self):
         self.mouse.act((900, 600))
         self.cfg.curr_profile_name.set("new")

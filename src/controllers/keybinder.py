@@ -41,7 +41,10 @@ class Keybinder(metaclass=Singleton):
         self.top_count = 0
         self.triggered = False
         self.start_hold_ts = math.inf
-        self.holding = False
+        self.held_keys = set()
+        self.held_buttons = set()
+        self.blocked = set()
+        self.check_initial = False
         self.is_started = False
         self.last_know_keybinds = {}
         self.last_key_press_time = {}  # Track last key press time for throttling
@@ -69,7 +72,6 @@ class Keybinder(metaclass=Singleton):
             state_name = v[0] + "_" + v[1]
             # Preserve existing state if it exists, otherwise default to False
             self.key_states[state_name] = old_key_states.get(state_name, False)
-        self.key_states["holding"] = old_key_states.get("holding", False)
         
         # Only reset throttle timing if not already initialized
         if not hasattr(self, 'last_key_press_time'):
@@ -108,38 +110,32 @@ class Keybinder(metaclass=Singleton):
     def mouse_action(self, val, action, thres, mode) -> None:
         state_name = "mouse_" + action
 
-        mode = "hold" if self.key_states["holding"] else "single"
-
-        if mode == "hold":
-            if (val > thres) and (self.key_states[state_name] is False):
-                pydirectinput.mouseDown(action)
-
-                self.key_states[state_name] = True
-
-            elif (val < thres) and (self.key_states[state_name] is True):
-                pydirectinput.mouseUp(action)
-                self.key_states[state_name] = False
-
-        elif mode == "single":
-            if (val > thres):
-                if not self.key_states[state_name]:
-                    pydirectinput.click(button=action)
-                    self.start_hold_ts = time.perf_counter()
-
-                self.key_states[state_name] = True
-
-                if not self.holding:
-                    self.pending_hold = action
-
-            elif (val < thres) and (self.key_states[state_name] is True):
-
-                self.key_states[state_name] = False
-
+        if val > thres and not self.key_states[state_name]:
+            pydirectinput.click(button=action)
+            self.key_states[state_name] = True
+            if not self.held_buttons:
+                self.start_hold_ts = time.perf_counter()
+                self.pending_hold = action
+        elif val < thres and self.key_states[state_name]:
+            self.key_states[state_name] = False
+            if self.pending_hold == action:
                 self.pending_hold = None
-                if self.holding:
-                    pydirectinput.mouseUp(button=action)
-                    self.holding = False
-                    self.start_hold_ts = math.inf
+            if action in self.held_buttons:
+                pydirectinput.mouseUp(button=action)
+                self.held_buttons.remove(action)
+
+    def release_all(self, check_initial=True):
+        self.cancel_timers()
+        for key in self.held_keys:
+            pydirectinput.keyUp(key)
+        for button in self.held_buttons:
+            pydirectinput.mouseUp(button=button)
+        self.held_keys.clear()
+        self.held_buttons.clear()
+        self.last_key_press_time.clear()
+        self.key_states = dict.fromkeys(self.key_states, False)
+        self.blocked.clear()
+        self.check_initial = check_initial
 
     def keyboard_action(self, val, keysym, thres, mode, hold_mode=True, throttle_time_ms=200.0):
 
@@ -156,11 +152,13 @@ class Keybinder(metaclass=Singleton):
             if not current_state and val > thres:
                 logger.info(f"HOLD keyDown: {keysym}, val={val:.3f}, thres={thres:.3f}")
                 pydirectinput.keyDown(keysym)
+                self.held_keys.add(keysym)
                 self.key_states[state_name] = True
 
             elif current_state and val < thres:
                 logger.info(f"HOLD keyUp: {keysym}, val={val:.3f}, thres={thres:.3f}")
                 pydirectinput.keyUp(keysym)
+                self.held_keys.discard(keysym)
                 self.key_states[state_name] = False
         else:
             if val > thres:
@@ -183,7 +181,7 @@ class Keybinder(metaclass=Singleton):
         if self.pending_hold is not None and (
                 (now - self.start_hold_ts) * 1000 >= ConfigManager().config["hold_trigger_ms"]):
             pydirectinput.mouseDown(button=self.pending_hold)
-            self.holding = True
+            self.held_buttons.add(self.pending_hold)
             self.pending_hold = None
         for key, interval in self.repeats.items():
             previous = self.last_key_press_time.get(key, -math.inf)
@@ -209,8 +207,28 @@ class Keybinder(metaclass=Singleton):
                 ConfigManager().keyboard_bindings) != self.last_know_keybinds:
             self.init_states()
 
-        for shape_name, v in (ConfigManager().mouse_bindings |
-                              ConfigManager().keyboard_bindings).items():
+        if self.check_initial:
+            self.blocked = {name for name, binding in self.last_know_keybinds.items()
+                            if name in shape_list.blendshape_indices and
+                            blendshape_values[shape_list.blendshape_indices[name]] > binding[2]}
+            self.check_initial = False
+
+        # Pause takes precedence over every other command on this result.
+        for name, binding in ConfigManager().mouse_bindings.items():
+            if binding[1] != "pause" or name not in shape_list.blendshape_indices:
+                continue
+            value = blendshape_values[shape_list.blendshape_indices[name]]
+            if value < binding[2]:
+                self.blocked.discard(name)
+            elif value > binding[2] and name not in self.blocked:
+                MouseController().toggle_active()
+                self.blocked.add(name)
+                return
+
+        if not MouseController().is_active.get():
+            return
+
+        for shape_name, v in self.last_know_keybinds.items():
             if shape_name not in shape_list.blendshape_names:
                 continue
             # Handle backward compatibility: old bindings have 4 elements, new ones have 6
@@ -225,59 +243,51 @@ class Keybinder(metaclass=Singleton):
             idx = shape_list.blendshape_indices[shape_name]
             val = blendshape_values[idx]
 
-            if (device == "mouse") and (action == "pause"):
-                state_name = "mouse_" + action
+            if shape_name in self.blocked:
+                if val < thres:
+                    self.blocked.remove(shape_name)
+                continue
 
-                if (val > thres) and (self.key_states[state_name] is False):
-                    mon_id = self.get_curr_monitor()
-                    if mon_id is None:
-                        return
+            if device == "mouse" and action == "pause":
+                continue
 
-                    MouseController().toggle_active()
+            if device == "mouse":
 
-                    self.key_states[state_name] = True
-                elif (val < thres) and (self.key_states[state_name] is True):
-                    self.key_states[state_name] = False
+                if action == "reset":
+                    state_name = "mouse_" + action
+                    if (val > thres) and (self.key_states[state_name] is
+                                          False):
+                        mon_id = self.get_curr_monitor()
+                        if mon_id is None:
+                            return
 
-            elif MouseController().is_active.get():
+                        pydirectinput.moveTo(
+                            self.monitors[mon_id]["center_x"],
+                            self.monitors[mon_id]["center_y"])
+                        self.key_states[state_name] = True
+                    elif (val < thres) and (self.key_states[state_name] is
+                                            True):
+                        self.key_states[state_name] = False
 
-                if device == "mouse":
+                elif action == "cycle":
+                    state_name = "mouse_" + action
+                    if (val > thres) and (self.key_states[state_name] is
+                                          False):
+                        mon_id = self.get_curr_monitor()
+                        next_mon_id = (mon_id + 1) % len(self.monitors)
+                        pydirectinput.moveTo(
+                            self.monitors[next_mon_id]["center_x"],
+                            self.monitors[next_mon_id]["center_y"])
+                        self.key_states[state_name] = True
+                    elif (val < thres) and (self.key_states[state_name] is
+                                            True):
+                        self.key_states[state_name] = False
 
-                    if action == "reset":
-                        state_name = "mouse_" + action
-                        if (val > thres) and (self.key_states[state_name] is
-                                              False):
-                            mon_id = self.get_curr_monitor()
-                            if mon_id is None:
-                                return
+                else:
+                    self.mouse_action(val, action, thres, mode)
 
-                            pydirectinput.moveTo(
-                                self.monitors[mon_id]["center_x"],
-                                self.monitors[mon_id]["center_y"])
-                            self.key_states[state_name] = True
-                        elif (val < thres) and (self.key_states[state_name] is
-                                                True):
-                            self.key_states[state_name] = False
-
-                    elif action == "cycle":
-                        state_name = "mouse_" + action
-                        if (val > thres) and (self.key_states[state_name] is
-                                              False):
-                            mon_id = self.get_curr_monitor()
-                            next_mon_id = (mon_id + 1) % len(self.monitors)
-                            pydirectinput.moveTo(
-                                self.monitors[next_mon_id]["center_x"],
-                                self.monitors[next_mon_id]["center_y"])
-                            self.key_states[state_name] = True
-                        elif (val < thres) and (self.key_states[state_name] is
-                                                True):
-                            self.key_states[state_name] = False
-
-                    else:
-                        self.mouse_action(val, action, thres, mode)
-
-                elif device == "keyboard":
-                    self.keyboard_action(val, action, thres, mode, hold_mode, throttle_time_ms)
+            elif device == "keyboard":
+                self.keyboard_action(val, action, thres, mode, hold_mode, throttle_time_ms)
 
     def destroy(self):
         """Destroy the keybinder"""

@@ -146,6 +146,114 @@ class CommandTest(unittest.TestCase):
         self.keys.get_curr_monitor = Mock(return_value=0)
         self.keys.init_states()
 
+    def test_loss_releases_only_gameface_holds_at_first_deadline(self):
+        self.config.keyboard_bindings = {
+            "cheekPuff": ["keyboard", "w", .5, "single"],
+            "eyeLookDownRight": ["keyboard", "a", .5, "single"],
+            "eyeLookDownLeft": ["keyboard", "e", .5, "single", False, 100],
+        }
+        self.config.mouse_bindings = {"Mouth left": ["mouse", "left", .5, "single"]}
+        step = self.make_step()
+        step(0, True)
+        step(.51, True)
+        step(1, False)
+        step(1.2, False)
+        step(1.299, None)
+        self.pydirectinput.keyUp.assert_not_called()
+        self.pydirectinput.mouseUp.assert_not_called()
+        self.assertEqual(self.pydirectinput.press.call_count, 2)
+        step(1.3, None)
+        step(1.5, True)
+        self.assertCountEqual([c.args[0] for c in self.pydirectinput.keyUp.call_args_list],
+                              ["w", "a"])
+        self.pydirectinput.mouseUp.assert_called_once_with(button="left")
+        self.pydirectinput.click.assert_called_once()
+
+    def make_step(self):
+        for name, instance in (("CameraManager", Mock()), ("MouseController", self.mouse),
+                               ("Keybinder", self.keys), ("FaceMesh", Mock())):
+            stub = patch("src.pipeline." + name, return_value=instance)
+            stub.start()
+            self.addCleanup(stub.stop)
+            if name == "CameraManager":
+                self.camera = instance
+                instance.latest_frame.return_value = Frame(-1, 0, None)
+            if name == "FaceMesh":
+                mesh = instance
+        pipeline = Pipeline()
+
+        def step(now, face, scores=None):
+            self.time.perf_counter.return_value = now
+            mesh.consume_result.return_value = face is not None
+            mesh.get_landmarks.return_value = [1] if face else None
+            mesh.get_blendshapes.return_value = np.ones(52) if scores is None else scores
+            pipeline.pipeline_tick(now)
+        return step
+
+    def test_switch_during_drag_cancels_loss_deadline(self):
+        self.config.mouse_bindings = {"Mouth left": ["mouse", "left", .5, "single"]}
+        step = self.make_step()
+        step(0, True)
+        step(.51, True)
+        step(.6, False)
+        self.camera.latest_frame.return_value = Frame(-1, 1, None)
+        step(.7, False)
+        self.pydirectinput.mouseUp.assert_called_once_with(button="left")
+        step(1., None)
+        self.pydirectinput.mouseUp.assert_called_once_with(button="left")
+
+    def test_short_loss_rechecks_hold_without_repressing(self):
+        self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
+        step = self.make_step()
+        step(0, True)
+        step(.1, False)
+        step(.3, True)
+        self.pydirectinput.keyUp.assert_not_called()
+        step(.4, False)
+        step(.6, True, np.zeros(52))
+        self.pydirectinput.keyDown.assert_called_once_with("w")
+        self.pydirectinput.keyUp.assert_called_once_with("w")
+        self.assertEqual(self.mouse.stop_motion.call_count, 2)
+
+    def test_pause_during_loss_and_independent_resume(self):
+        from src.shape_list import blendshape_indices
+        self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
+        self.config.mouse_bindings = {"browInnerUp": ["mouse", "left", .5, "single"],
+                                      "Mouth left": ["mouse", "pause", .5, "single"]}
+        step = self.make_step()
+
+        def change(active):
+            self.mouse.is_active.get.return_value = active
+            self.mouse.is_active.trace_add.call_args.args[1]()
+
+        self.mouse.toggle_active.side_effect = lambda: change(not self.mouse.is_active.get())
+        scores = np.zeros(52)
+        scores[blendshape_indices["cheekPuff"]] = 1
+        step(0, True, scores)
+        step(.1, False)
+        step(.2, None)
+        change(False)
+        self.pydirectinput.keyUp.assert_called_once_with("w")
+        step(.41, None)
+        step(.5, True)
+        self.assertTrue(self.mouse.is_active.get())
+        scores[:] = 0
+        scores[blendshape_indices["browInnerUp"]] = 1
+        step(.6, True, scores)
+        scores[blendshape_indices["cheekPuff"]] = 1
+        step(.7, True, scores)
+        self.assertEqual(self.pydirectinput.keyDown.call_count, 2)
+        self.pydirectinput.keyUp.assert_called_once_with("w")
+        self.pydirectinput.click.assert_not_called()
+        step(.8, True, np.zeros(52))
+        step(.9, True, scores)
+        self.pydirectinput.click.assert_called_once()
+        step(.95, True, np.zeros(52))
+        step(1, True)
+        self.pydirectinput.click.assert_called_once()
+        self.assertFalse(self.mouse.is_active.get())
+        self.assertEqual(self.pydirectinput.keyUp.call_count, 3)
+
     def test_held_pause_gesture_only_toggles_on_new_edge(self):
         from src.shape_list import blendshape_indices
         self.config.mouse_bindings = {"browInnerUp": ["mouse", "pause", .5, "single"]}

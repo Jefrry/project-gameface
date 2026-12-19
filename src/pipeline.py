@@ -25,10 +25,27 @@ class Pipeline:
     def __init__(self):
         logging.info("Init Pipeline")
 
+        self.loss_deadline = None
         self.generation = None
         self.last_number = -1
         self.last_sent = float("-inf")
         self.last_face = float("-inf")
+
+        active = MouseController().is_active
+        self.control_active = active.get()
+        active.trace_add("write", self._control_changed)
+
+    def _control_changed(self, *_):
+        mouse = MouseController()
+        active = mouse.is_active.get()
+        if active == self.control_active:
+            return
+        self.control_active = active
+        mouse.sync_movement(reset=True)
+        self.loss_deadline = None
+        self.last_face = float("-inf")
+        Keybinder().release_all(check_initial=active)
+        FaceMesh().reset_stream()
 
     def pipeline_tick(self, now=None) -> None:
         now = time.perf_counter() if now is None else now
@@ -36,20 +53,36 @@ class Pipeline:
         mouse, keys = MouseController(), Keybinder()
         frame = camera.latest_frame()
         if frame.generation != self.generation:
+            if self.generation is not None:
+                mouse.stop_motion()
+                keys.release_all()
+                self.loss_deadline = None
             self.generation = frame.generation
             self.last_number = -1
             mesh.reset_stream()
             keys.cancel_timers()
             self.last_face = float("-inf")
 
+        # Expire before processing a return, even if no tick ran at the deadline.
+        if self.loss_deadline is not None and now >= self.loss_deadline - 1e-9:
+            keys.release_all()
+            self.loss_deadline = None
+
         # Drain the detector independently of capture and the submission limit.
         if mesh.consume_result():
             if mesh.get_landmarks() is None:
-                keys.cancel_timers()
+                if self.last_face != float("-inf"):
+                    mouse.stop_motion()
+                    keys.cancel_timers()
+                    self.loss_deadline = now + .3
+                    self.last_face = float("-inf")
             else:
+                self.loss_deadline = None
                 self.last_face = now
-                mouse.act(mesh.get_track_loc(), mesh.processed_ms)
+                was_active = self.control_active
                 keys.act(mesh.get_blendshapes())
+                if was_active and self.control_active:
+                    mouse.act(mesh.get_track_loc(), mesh.processed_ms)
 
         if now - self.last_face < .3:
             keys.tick_timers()

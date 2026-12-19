@@ -103,10 +103,14 @@ class MouseController(metaclass=Singleton):
                 self._update_kernel()
                 self.discard_through_ms = FaceMesh().latest_time_ms
                 self.enabled = enabled
-                self.curr_track_loc = None
-                self.smoothing_ticks_left = 0
-                self.next_tick = 0
-                self.condition.notify()
+                self.stop_motion()
+
+    def stop_motion(self):
+        with self.condition:
+            self.curr_track_loc = None
+            self.smoothing_ticks_left = 0
+            self.next_tick = 0
+            self.condition.notify()
 
     def act(self, track_loc: npt.ArrayLike, timestamp_ms=None):
         with self.condition:
