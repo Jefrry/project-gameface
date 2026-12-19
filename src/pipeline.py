@@ -15,6 +15,7 @@ import logging
 import time
 
 from src.camera_manager import CameraManager
+from src.config_manager import ConfigManager
 from src.controllers import Keybinder, MouseController
 from src.detectors import FaceMesh
 from src.performance import limits
@@ -36,6 +37,24 @@ class Pipeline:
         active = MouseController().is_active
         self.control_active = active.get()
         active.trace_add("write", self._control_changed)
+
+        profiles = ConfigManager()
+        profiles.before_profile_change = self._before_profile_change
+        profiles.after_profile_change = self._after_profile_change
+
+    def _before_profile_change(self):
+        MouseController().stop_motion()
+        Keybinder().release_all()
+        FaceMesh().reset_stream()
+        self.loss_deadline = self.detector_deadline = None
+        self.last_face = float("-inf")
+
+    def _after_profile_change(self, previous_config):
+        mesh = FaceMesh()
+        if previous_config["use_transformation_matrix"] != ConfigManager().config["use_transformation_matrix"]:
+            self._restart_detector(mesh, time.perf_counter(), self.last_number)
+        else:
+            mesh.calc_smooth_kernel()
 
     def _control_changed(self, *_):
         mouse = MouseController()

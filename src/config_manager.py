@@ -42,6 +42,8 @@ class ConfigManager(metaclass=Singleton):
         self.unsave_mouse_bindings = False
         self.unsave_keyboard_bindings = False
         self.config = None
+        self.before_profile_change = None
+        self.after_profile_change = None
 
         # Load config
         self.curr_profile_path = None
@@ -121,21 +123,29 @@ class ConfigManager(metaclass=Singleton):
 
         # Load cursor config
         with open(cursor_config_file) as f:
-            self.config = json.load(f)
+            config = json.load(f)
 
         # Load mouse bindings
         with open(mouse_bindings_file) as f:
-            self.mouse_bindings = json.load(f)
+            mouse_bindings = json.load(f)
 
         # Load keyboard bindings
         with open(keyboard_bindings_file) as f:
-            self.keyboard_bindings = json.load(f)
+            keyboard_bindings = json.load(f)
 
+        previous_config = self.config
+        if self.before_profile_change:
+            self.before_profile_change()
+        self.config = config
+        self.mouse_bindings = mouse_bindings
+        self.keyboard_bindings = keyboard_bindings
         self.temp_config = copy.deepcopy(self.config)
         self.temp_mouse_bindings = copy.deepcopy(self.mouse_bindings)
         self.temp_keyboard_bindings = copy.deepcopy(self.keyboard_bindings)
 
         self.curr_profile_path = profile_path
+        if self.after_profile_change:
+            self.after_profile_change(previous_config)
         self.curr_profile_name.set(profile_name)
 
     def switch_profile(self, profile_name: str):

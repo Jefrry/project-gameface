@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch, Mock
@@ -5,6 +8,7 @@ from unittest.mock import patch, Mock
 import numpy as np
 
 from src.camera_manager import CameraManager, Frame, ThreadCameras
+from src.config_manager import ConfigManager
 from src.pipeline import Pipeline
 from src.gui.frames.frame_cam_preview import FrameCamPreview
 from src.detectors import FaceMesh
@@ -13,7 +17,7 @@ from src.controllers import Keybinder
 
 class PipelineTest(unittest.TestCase):
     def setUp(self):
-        for name in ("CameraManager", "MouseController", "FaceMesh", "Keybinder"):
+        for name in ("ConfigManager", "CameraManager", "MouseController", "FaceMesh", "Keybinder"):
             patcher = patch("src.pipeline." + name)
             mock = patcher.start()
             self.addCleanup(patcher.stop)
@@ -114,6 +118,17 @@ class ResultTest(unittest.TestCase):
         result = Mock(face_landmarks=[[1]], face_blendshapes=[[Mock(score=score)]])
         self.mesh.mp_callback(result, None, timestamp)
 
+    @patch("src.detectors.facemesh.vision.FaceLandmarker.create_from_options")
+    def test_matrix_only_for_head_direction(self, create):
+        from src.detectors import facemesh
+        self.mesh.start()
+        self.assertFalse(create.call_args.args[0].output_facial_transformation_matrixes)
+        for enabled in (True, False):
+            facemesh.ConfigManager().config["use_transformation_matrix"] = enabled
+            self.assertTrue(self.mesh.restart())
+            self.mesh.closing.join()
+            self.assertEqual(create.call_args.args[0].output_facial_transformation_matrixes, enabled)
+
     def test_pending_mediapipe_image_survives_next_frame_and_stop(self):
         self.mesh.model = Mock()
         image = np.full((8, 8, 3), 17, np.uint8)
@@ -184,6 +199,44 @@ class CommandTest(unittest.TestCase):
         self.keys.get_curr_monitor = Mock(return_value=0)
         self.keys.init_states()
 
+    def test_profile_switch_releases_identical_bindings_and_rearms(self):
+        self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
+        profiles = object.__new__(ConfigManager)
+        profiles.curr_profile_name = Mock()
+        profiles.config = dict(self.config.config, use_transformation_matrix=False)
+        profiles.keyboard_bindings = self.config.keyboard_bindings
+        profiles.mouse_bindings = {}
+        self.ConfigManager.return_value = self.config = profiles
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name)
+        (path / "keyboard_bindings.json").write_text(json.dumps(profiles.keyboard_bindings))
+        (path / "mouse_bindings.json").write_text("{}")
+
+        def load(enabled):
+            config = dict(profiles.config, use_transformation_matrix=enabled)
+            (path / "cursor.json").write_text(json.dumps(config))
+            profiles.load_profile(str(path))
+
+        old = profiles.config
+        step = self.make_step()
+        step(0, True)
+        step(.51, True)
+        self.pydirectinput.keyUp.side_effect = lambda key: self.assertIs(profiles.config, old)
+        load(False)
+        self.pydirectinput.keyUp.side_effect = None
+        self.pydirectinput.keyUp.assert_called_once_with("w")
+        self.mesh.restart.assert_not_called()
+        step(.6, True)
+        self.pydirectinput.keyDown.assert_called_once()
+        step(.7, True, np.zeros(52))
+        step(.8, True)
+        step(1.31, True)
+        self.assertEqual(self.pydirectinput.keyDown.call_count, 2)
+        for enabled in (True, False):
+            load(enabled)
+        self.assertEqual(self.mesh.restart.call_count, 2)
+
     def test_loss_releases_only_gameface_holds_at_first_deadline(self):
         self.config.keyboard_bindings = {
             "cheekPuff": ["keyboard", "w", .5, "single"],
@@ -208,7 +261,7 @@ class CommandTest(unittest.TestCase):
         self.pydirectinput.click.assert_called_once()
 
     def make_step(self):
-        for name, instance in (("CameraManager", Mock()), ("MouseController", self.mouse),
+        for name, instance in (("ConfigManager", self.config), ("CameraManager", Mock()), ("MouseController", self.mouse),
                                ("Keybinder", self.keys), ("FaceMesh", Mock())):
             stub = patch("src.pipeline." + name, return_value=instance)
             stub.start()
