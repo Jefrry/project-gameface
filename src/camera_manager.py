@@ -21,7 +21,6 @@ from typing import NamedTuple
 
 import cv2
 import numpy as np
-import numpy.typing as npt
 from PIL import Image
 
 from src.utils.paths import resource_path
@@ -60,6 +59,10 @@ class CameraManager(metaclass=Singleton):
         # Load placeholder image
         self.placeholder_im = Image.open(resource_path("assets/images/placeholder.png"))
         self.placeholder_im = np.array(self.placeholder_im.convert('RGB'))
+
+        self.placeholder_im.setflags(write=False)
+        self.preview_key = None
+        self.preview_target = (None, None)
 
         # Overlays
         self.overlay_active = cv2.cvtColor(
@@ -102,19 +105,46 @@ class CameraManager(metaclass=Singleton):
     def pick_camera(self, camera_id: int) -> None:
         logger.info(f"Swapping to camera id: {camera_id}")
         self.thread_cameras.pick_camera(camera_id)
-        self.frame_buffers["debug"] = self.placeholder_im
 
     def latest_frame(self) -> Frame:
         return self.frame_buffers["raw"]
 
     def get_raw_frame(self):
-        return self.latest_frame().image.copy()
+        return self.latest_frame().image
+
+    def set_preview_target(self, generation, track_loc):
+        self.preview_target = generation, track_loc
 
     def get_debug_frame(self):
-        return self.frame_buffers["debug"]
+        frame = self.latest_frame()
+        if not self.is_active:
+            return self.placeholder_im
 
-    def put_debug_frame(self, frame_debug: npt.ArrayLike) -> None:
-        self.frame_buffers["debug"] = frame_debug
+        generation, location = self.preview_target
+        active = MouseController().is_active.get()
+        point = None
+        if active and frame.number >= 0 and generation == frame.generation and location is not None:
+            point = (int(location[0]), int(location[1]))
+        config = ConfigManager().config
+        center = None
+        if point and config["use_transformation_matrix"]:
+            center = (config["fix_width"] // 2, config["fix_height"] // 2)
+
+        key = (frame.generation, frame.number, active, point, center)
+        if key != self.preview_key:
+            preview = frame.image.copy()
+            if not active:
+                add_overlay(preview, self.overlay_disabled, 0, 0, 640, 108)
+            elif point is None:
+                add_overlay(preview, self.overlay_face_not_detected, 0, 0, 640, 108)
+            elif center:
+                cv2.line(preview, center, point, (0, 255, 0), 3)
+                cv2.circle(preview, point, 6, (255, 0, 0), -1)
+            else:
+                cv2.circle(preview, point, 4, (255, 255, 255), -1)
+            self.frame_buffers["debug"] = preview
+            self.preview_key = key
+        return self.frame_buffers["debug"]
 
     def leave(self):
         if self.thread_cameras is not None:
@@ -124,45 +154,6 @@ class CameraManager(metaclass=Singleton):
         self.is_destroyed = True
         if self.thread_cameras is not None:
             self.thread_cameras.destroy()
-
-    def draw_overlay(self, track_loc):
-        if not self.is_active:
-            return
-
-        self.frame_buffers["debug"] = self.latest_frame().image.copy()
-
-        # Disabled
-        if not MouseController().is_active.get():
-            self.frame_buffers["debug"] = add_overlay(
-                self.frame_buffers["debug"], self.overlay_disabled, 0, 0, 640,
-                108)
-            return
-
-        # Face not detected
-        if (track_loc is None):
-            self.frame_buffers["debug"] = add_overlay(
-                self.frame_buffers["debug"], self.overlay_face_not_detected, 0,
-                0, 640, 108)
-
-            return
-
-        # Active
-
-        if ConfigManager().config["use_transformation_matrix"]:
-            cx = ConfigManager().config["fix_width"] // 2
-            cy = ConfigManager().config["fix_height"] // 2
-            cv2.line(self.frame_buffers["debug"], (cx, cy),
-                     (int(track_loc[0]), int(track_loc[1])), (0, 255, 0), 3)
-
-            cv2.circle(self.frame_buffers["debug"],
-                       (int(track_loc[0]), int(track_loc[1])), 6, (255, 0, 0),
-                       -1)
-
-        else:
-            cv2.circle(self.frame_buffers["debug"],
-                       (int(track_loc[0]), int(track_loc[1])), 4,
-                       (255, 255, 255), -1)
-
 
 # ---------------------------------------------------------------------------- #
 #                                 THREAD CAMERA                                #
@@ -301,7 +292,9 @@ class ThreadCameras():
                                    (ConfigManager().config["fix_width"],
                                     ConfigManager().config["fix_height"]))
             frame = cv2.flip(frame, 1)
+            # cvtColor owns a fresh buffer. Never recycle it while readers hold it.
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            rgb.setflags(write=False)
             with self.lock:
                 if self.generation == generation:
                     self.frame_buffers["raw"] = Frame(self.sequence, generation, rgb)

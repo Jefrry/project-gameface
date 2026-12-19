@@ -116,13 +116,14 @@ class FrameCamPreview(SafeDisposableFrame):
         if self.is_active:
             if CameraManager().is_destroyed:
                 return
-            frame_rgb = CameraManager().get_debug_frame()
-            # Assign ref to avoid garbage collected
-            self.new_photo = ImageTk.PhotoImage(
-                image=Image.fromarray(frame_rgb).resize((CANVAS_WIDTH,
-                                                         CANVAS_HEIGHT)))
-            self.canvas.itemconfig(self.canvas_image, image=self.new_photo)
-            self.canvas.update()
+            if self.winfo_ismapped():
+                frame_rgb = CameraManager().get_debug_frame()
+                # Assign ref to avoid garbage collected
+                self.new_photo = ImageTk.PhotoImage(
+                    image=Image.fromarray(frame_rgb).resize((CANVAS_WIDTH,
+                                                             CANVAS_HEIGHT)))
+                self.canvas.itemconfig(self.canvas_image, image=self.new_photo)
+                self.canvas.update()
 
             self.after(ConfigManager().config["tick_interval_ms"],
                        self.camera_loop)

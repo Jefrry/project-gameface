@@ -57,8 +57,8 @@ class Pipeline:
 
         interval = 1 / (30 if mouse.is_active.get() else 10)
         if frame.number > self.last_number and now - self.last_sent >= interval - 1e-9:
-            mesh.detect_frame(frame.image.copy())
+            mesh.detect_frame(frame.image)
             self.last_number = frame.number
             self.last_sent = now
 
-        camera.draw_overlay(mesh.get_track_loc())
+        camera.set_preview_target(frame.generation, mesh.get_track_loc())

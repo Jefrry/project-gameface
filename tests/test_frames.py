@@ -4,8 +4,9 @@ from unittest.mock import patch, Mock
 
 import numpy as np
 
-from src.camera_manager import Frame, ThreadCameras
+from src.camera_manager import CameraManager, Frame, ThreadCameras
 from src.pipeline import Pipeline
+from src.gui.frames.frame_cam_preview import FrameCamPreview
 from src.detectors import FaceMesh
 from src.controllers import Keybinder
 
@@ -19,6 +20,19 @@ class PipelineTest(unittest.TestCase):
             setattr(self, name, mock.return_value)
         self.FaceMesh.consume_result.return_value = False
         self.image = np.zeros((2, 2, 3), np.uint8)
+
+    def test_detector_keeps_original_frame_after_switch(self):
+        pipeline = Pipeline()
+        self.image.setflags(write=False)
+        self.CameraManager.latest_frame.side_effect = [
+            Frame(1, 0, self.image), Frame(2, 0, self.image + 1),
+            Frame(-1, 1, self.image + 2)]
+        pipeline.pipeline_tick(0)
+        pending = self.FaceMesh.detect_frame.call_args.args[0]
+        pipeline.pipeline_tick(1)
+        pipeline.pipeline_tick(2)
+        self.assertIs(pending, self.image)
+        np.testing.assert_equal(pending, 0)
 
     def test_rates_and_stalled_camera(self):
         for fps in (15, 30, 60):
@@ -77,6 +91,17 @@ class ResultTest(unittest.TestCase):
     def publish(self, timestamp, score):
         result = Mock(face_landmarks=[[1]], face_blendshapes=[[Mock(score=score)]])
         self.mesh.mp_callback(result, None, timestamp)
+
+    def test_pending_mediapipe_image_survives_next_frame_and_stop(self):
+        self.mesh.model = Mock()
+        image = np.full((8, 8, 3), 17, np.uint8)
+        image.setflags(write=False)
+        self.mesh.detect_frame(image)
+        pending = self.mesh.model.detect_async.call_args.args[0]
+        del image
+        self.mesh.detect_frame(np.zeros((8, 8, 3), np.uint8))
+        self.mesh.destroy()
+        np.testing.assert_equal(pending.numpy_view(), 17)
 
     def test_camera_switch_discards_queued_and_late_results(self):
         self.mesh.latest_time_ms = 25
@@ -185,3 +210,56 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(observed, [1, 2, -1])
         self.assertEqual(stream.frame_buffers["raw"][:2], (4, 1))
         first.release.assert_called_once()
+        self.assertFalse(stream.frame_buffers["raw"].image.flags.writeable)
+
+    @patch("src.camera_manager.MouseController")
+    @patch("src.camera_manager.ConfigManager")
+    def test_preview_is_lazy_and_preserves_pixels(self, config, mouse):
+        camera = object.__new__(CameraManager)
+        CameraManager.__init__(camera)
+        camera.is_active = True
+        config.return_value.config = {"use_transformation_matrix": False}
+        image = np.zeros((480, 640, 3), np.uint8)
+        image.setflags(write=False)
+        camera.frame_buffers["raw"] = Frame(1, 0, image)
+        self.assertIs(camera.get_raw_frame(), image)
+        camera.set_preview_target(0, (20, 20))
+        marked = camera.get_debug_frame()
+        self.assertTrue(marked[20, 20].any())
+        self.assertIs(camera.get_debug_frame(), marked)
+        mouse.return_value.is_active.get.return_value = False
+        self.assertTrue(camera.get_debug_frame()[:108].any())
+        np.testing.assert_equal(image, 0)
+        self.assertTrue(marked[20, 20].any())
+
+        mouse.return_value.is_active.get.return_value = True
+        camera.frame_buffers["raw"] = Frame(1, 1, image)
+        switched = camera.get_debug_frame()
+        self.assertTrue(switched[:108].any())
+        camera.set_preview_target(1, None)
+        self.assertIs(camera.get_debug_frame(), switched)
+        np.testing.assert_equal(image, 0)
+
+    @patch("src.camera_manager.MouseController")
+    @patch("src.camera_manager.ConfigManager")
+    def test_pause_overlay_before_first_capture(self, config, mouse):
+        camera = object.__new__(CameraManager)
+        CameraManager.__init__(camera)
+        camera.is_active = True
+        mouse.return_value.is_active.get.return_value = False
+        raw = camera.get_raw_frame()
+        self.assertFalse(raw.flags.writeable)
+        preview = camera.get_debug_frame()
+        self.assertTrue(np.any(preview[:108] != raw[:108]))
+        self.assertIs(camera.get_debug_frame(), preview)
+
+    @patch("src.gui.frames.frame_cam_preview.ConfigManager")
+    @patch("src.gui.frames.frame_cam_preview.CameraManager")
+    def test_hidden_preview_skips_rendering_and_schedules_next_check(self, camera, config):
+        preview = Mock(is_destroyed=False, is_active=True)
+        preview.winfo_ismapped.return_value = False
+        camera.return_value.is_destroyed = False
+        config.return_value.config = {"tick_interval_ms": 16}
+        FrameCamPreview.camera_loop(preview)
+        camera.return_value.get_debug_frame.assert_not_called()
+        preview.after.assert_called_once_with(16, preview.camera_loop)
