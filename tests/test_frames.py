@@ -21,6 +21,18 @@ class PipelineTest(unittest.TestCase):
         self.FaceMesh.consume_result.return_value = False
         self.image = np.zeros((2, 2, 3), np.uint8)
 
+    def test_offline_timeout_retries_without_processing_detector_results(self):
+        pipeline = Pipeline()
+        offline = Frame(-1, 2, None, offline=True, retry_at=3.)
+        self.CameraManager.latest_frame.return_value = offline
+        self.CameraManager.recover.return_value = offline
+        pipeline.pipeline_tick(2.99)
+        self.CameraManager.recover.assert_not_called()
+        pipeline.pipeline_tick(3.)
+        self.CameraManager.recover.assert_called_once_with(offline)
+        self.FaceMesh.consume_result.assert_not_called()
+        self.FaceMesh.reset_stream.assert_called_once()
+
     def test_detector_keeps_original_frame_after_switch(self):
         pipeline = Pipeline()
         self.image.setflags(write=False)
@@ -190,6 +202,39 @@ class CommandTest(unittest.TestCase):
             pipeline.pipeline_tick(now)
         return step
 
+    def test_stalled_capture_releases_at_deadline_and_requires_new_gesture(self):
+        self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
+        step = self.make_step()
+        frame = Frame(1, 0, None, captured_at=1.)
+        self.camera.latest_frame.return_value = frame
+        self.camera.recover.return_value = Frame(-1, 1, None, offline=True)
+        step(1.05, True)
+        step(1.299, None)
+        self.pydirectinput.keyUp.assert_not_called()
+        step(1.3, True)
+        self.camera.recover.assert_called_once_with(frame)
+        self.pydirectinput.keyUp.assert_called_once_with("w")
+        self.camera.latest_frame.return_value = Frame(2, 1, None, captured_at=1.4)
+        step(1.4, True)
+        self.pydirectinput.keyDown.assert_called_once_with("w")
+        step(1.5, True, np.zeros(52))
+        step(1.6, True)
+        self.assertEqual(self.pydirectinput.keyDown.call_count, 2)
+
+    def test_offline_during_pause_requires_fresh_resume_edge(self):
+        self.config.mouse_bindings = {"Mouth left": ["mouse", "pause", .5, "single"]}
+        self.mouse.is_active.get.return_value = False
+        step = self.make_step()
+        step(0, None)
+        self.camera.latest_frame.return_value = Frame(-1, 1, None, offline=True)
+        step(.1, True)
+        self.camera.latest_frame.return_value = Frame(2, 1, None, captured_at=.2)
+        step(.2, True)
+        self.mouse.toggle_active.assert_not_called()
+        step(.3, True, np.zeros(52))
+        step(.4, True)
+        self.mouse.toggle_active.assert_called_once()
+
     def test_switch_during_drag_cancels_loss_deadline(self):
         self.config.mouse_bindings = {"Mouth left": ["mouse", "left", .5, "single"]}
         step = self.make_step()
@@ -284,18 +329,93 @@ class CommandTest(unittest.TestCase):
 
 
 class CaptureTest(unittest.TestCase):
-    @patch("src.camera_manager.cv2.waitKey")
-    @patch("src.camera_manager.ConfigManager")
-    def test_equal_frames_are_distinct_and_inflight_switch_is_discarded(self, config, wait):
-        config.return_value.config = {"fix_width": 2, "fix_height": 2}
+    def make_stream(self, camera_id):
         stream = object.__new__(ThreadCameras)
         stream.lock = threading.Lock()
         stream.assign_done_flag = threading.Event()
         stream.assign_done_flag.set()
-        stream.sequence = stream.generation = stream.curr_id = 0
+        stream.sequence = stream.generation = 0
+        stream.curr_id = camera_id
         stream.pending_camera = None
         stream.placeholder = np.zeros((2, 2, 3), np.uint8)
-        stream.frame_buffers = {}
+        stream.frame_buffers = {"raw": Frame(-1, 0, stream.placeholder)}
+        return stream
+
+    @patch("src.camera_manager.utils.assign_caps_queue")
+    @patch("src.camera_manager.utils.open_camera")
+    @patch("src.camera_manager.ConfigManager")
+    def test_blocked_read_cannot_replace_recovered_frame(self, config, reopen, assign):
+        config.return_value.config = {"camera_id": 3, "fix_width": 2, "fix_height": 2}
+        image = np.zeros((2, 2, 3), np.uint8)
+        blocked, resumed = threading.Event(), threading.Event()
+        unblock, finish = threading.Event(), threading.Event()
+        old, fresh = Mock(), Mock()
+
+        def read(device, entered, release):
+            def capture():
+                if device.read.call_count > 1:
+                    entered.set()
+                    release.wait(3)
+                    if device is fresh:
+                        return False, None
+                return True, image.copy()
+            device.read.side_effect = capture
+
+        read(old, blocked, unblock)
+        read(fresh, resumed, finish)
+
+        def discover(caps, done, count):
+            caps[3] = old
+            done()
+
+        assign.side_effect = discover
+        reopen.return_value = fresh
+        buffers = {"raw": Frame(-1, 0, image)}
+        stream = ThreadCameras(buffers)
+        self.addCleanup(stream.destroy)
+        self.addCleanup(finish.set)
+        self.addCleanup(lambda: stream.stop_flag.set())
+        self.addCleanup(unblock.set)
+        self.assertTrue(blocked.wait(1))
+        previous = buffers["raw"]
+        self.assertTrue(stream.recover(previous).offline)
+        self.assertTrue(resumed.wait(1))
+        recovered = buffers["raw"]
+        unblock.set()
+        stream.retired.join(1)
+        old.release.assert_called_once()
+        self.assertIs(stream.recover(previous), recovered)
+        self.assertGreater(recovered.generation, previous.generation)
+        reopen.assert_called_once_with(3)
+
+    @patch("src.camera_manager.utils.open_camera")
+    def test_disconnect_reopens_selected_device_after_failed_attempt(self, reopen):
+        stream = self.make_stream(3)
+        device = Mock()
+        device.read.return_value = False, None
+        stream.caps = {0: None, 3: device}
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+        attempts = []
+
+        def retry(camera_id):
+            attempts.append((camera_id, stream.frame_buffers["raw"].offline))
+            if len(attempts) == 2:
+                stop.set()
+
+        reopen.side_effect = retry
+        worker = threading.Thread(target=stream.read_camera_loop, args=(stop,), daemon=True)
+        worker.start()
+        worker.join(1.5)
+        self.assertEqual(attempts, [(3, True), (3, True)])
+        device.release.assert_called_once()
+        self.assertEqual(stream.frame_buffers["raw"].generation, 1)
+
+    @patch("src.camera_manager.cv2.waitKey")
+    @patch("src.camera_manager.ConfigManager")
+    def test_equal_frames_are_distinct_and_inflight_switch_is_discarded(self, config, wait):
+        config.return_value.config = {"fix_width": 2, "fix_height": 2}
+        stream = self.make_stream(0)
         first, second = Mock(), Mock()
         stream.caps = {0: first, 1: second}
         stop = threading.Event()

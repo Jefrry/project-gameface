@@ -52,6 +52,9 @@ class Pipeline:
         camera, mesh = CameraManager(), FaceMesh()
         mouse, keys = MouseController(), Keybinder()
         frame = camera.latest_frame()
+        if ((frame.captured_at is not None and now - frame.captured_at >= .3 - 1e-9)
+                or (frame.retry_at is not None and now >= frame.retry_at)):
+            frame = camera.recover(frame)
         if frame.generation != self.generation:
             if self.generation is not None:
                 mouse.stop_motion()
@@ -62,6 +65,9 @@ class Pipeline:
             mesh.reset_stream()
             keys.cancel_timers()
             self.last_face = float("-inf")
+
+        if frame.offline:
+            return
 
         # Expire before processing a return, even if no tick ran at the deadline.
         if self.loss_deadline is not None and now >= self.loss_deadline - 1e-9:

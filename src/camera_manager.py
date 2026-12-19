@@ -12,12 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import concurrent.futures as futures
 import logging
 import threading
 import time
 from threading import Thread
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import cv2
 import numpy as np
@@ -48,6 +47,9 @@ class Frame(NamedTuple):
     number: int
     generation: int
     image: np.ndarray
+    captured_at: Optional[float] = None
+    offline: bool = False
+    retry_at: Optional[float] = None
 
 
 class CameraManager(metaclass=Singleton):
@@ -109,6 +111,9 @@ class CameraManager(metaclass=Singleton):
     def latest_frame(self) -> Frame:
         return self.frame_buffers["raw"]
 
+    def recover(self, frame: Frame) -> Frame:
+        return self.thread_cameras.recover(frame)
+
     def get_raw_frame(self):
         return self.latest_frame().image
 
@@ -169,7 +174,7 @@ class ThreadCameras():
         self.pending_camera = None
         self.sequence = 0
         self.placeholder = frame_buffers["raw"].image
-        self.pool = futures.ThreadPoolExecutor(max_workers=8)
+        self.retired = None
         self.stop_flag = threading.Event()
         self.assign_done_flag = threading.Event()
         self.frame_buffers = frame_buffers
@@ -181,13 +186,16 @@ class ThreadCameras():
                                  args=(self.caps, self.assign_done,
                                        MAX_SEARCH_CAMS),
                                  daemon=True)
-        self.assign_exe.start()
         # Decide what camera to use
         self.curr_id = None  #ConfigManager().config["camera_id"]
         logger.info(f"Found default camera_id {self.curr_id}")
 
-        self.loop_exe = Thread(target=self.read_camera_loop,
-                               args=(self.stop_flag,),
+        self.assign_exe.start()
+        self._start_worker()
+
+    def _start_worker(self):
+        self.loop_exe = Thread(target=self._run,
+                               args=(self.stop_flag, self.caps),
                                daemon=True)
         self.loop_exe.start()
 
@@ -199,6 +207,8 @@ class ThreadCameras():
         init_id = ConfigManager().config["camera_id"]
 
         # pick first camera available if camera in config not found
+        if not self.caps:
+            self.caps[init_id] = None
         if init_id not in self.caps:
             self.curr_id = list(self.caps.keys())[0]
         else:
@@ -223,57 +233,90 @@ class ThreadCameras():
 
         with self.lock:
             self.generation += 1
-            self.frame_buffers["raw"] = Frame(-1, self.generation, self.placeholder)
+            self.frame_buffers["raw"] = Frame(
+                -1, self.generation, self.placeholder, retry_at=time.perf_counter() + 2)
             self.curr_id = self.pending_camera = new_id
 
-    def _select_camera(self, new_id):
-        for cam_id, _ in self.caps.items():
-            if cam_id == new_id:
-                if self.caps[new_id] is not None:
-                    continue
-                utils.open_camera(self.caps, cam_id)
-            else:
-                if self.caps[cam_id] is not None:
-                    self.caps[cam_id].release()
-                self.caps[cam_id] = None
+    def _invalidate(self):
+        if not self.frame_buffers["raw"].offline:
+            self.generation += 1
+        self.frame_buffers["raw"] = Frame(
+            -1, self.generation, self.placeholder, offline=True,
+            retry_at=time.perf_counter() + 2)
 
-    def release_all_cameras(self):
-        if self.caps is not None:
-            for cam_id, _ in self.caps.items():
-                if self.caps[cam_id] is not None:
-                    self.caps[cam_id].release()
-                self.caps[cam_id] = None
+    def recover(self, frame):
+        with self.lock:
+            if self.frame_buffers["raw"] is not frame:
+                return self.frame_buffers["raw"]
+            self._invalidate()
+            # A native read may never return. Never release its handle from
+            # another thread, and allow at most one stranded reader.
+            if self.retired is None or not self.retired.is_alive():
+                self.stop_flag.set()
+                self.retired = self.loop_exe
+                self.caps = dict.fromkeys(self.caps)
+                self.stop_flag = threading.Event()
+                self._start_worker()
+            elif not frame.offline:
+                self.pending_camera = self.curr_id
+            return self.frame_buffers["raw"]
 
-    def read_camera_loop(self, stop_flag) -> None:
-        logger.info("Threadcamera main_loop started.")
+    def _run(self, stop_flag, caps):
+        try:
+            self.read_camera_loop(stop_flag, caps)
+        finally:
+            for camera in caps.values():
+                if camera is not None:
+                    camera.release()
 
+    def read_camera_loop(self, stop_flag, caps=None) -> None:
+        caps = self.caps if caps is None else caps
         while not stop_flag.is_set():
-            if self.curr_id is None:
-                time.sleep(1)
+            if not self.assign_done_flag.wait(.1):
                 continue
-
-            if not self.assign_done_flag.is_set():
-                time.sleep(1)
-                continue
-
             with self.lock:
+                if stop_flag.is_set():
+                    break
                 generation = self.generation
                 camera_id = self.curr_id
                 requested = self.pending_camera
                 self.pending_camera = None
-            # Only the capture thread opens, reads and releases devices.
+                reopen = self.frame_buffers["raw"].offline
             if requested is not None:
-                self._select_camera(requested)
-            camera = self.caps.get(camera_id)
+                for other, device in caps.items():
+                    if device is not None and (other != requested or reopen):
+                        device.release()
+                        caps[other] = None
+
+            camera = caps.get(camera_id)
             if camera is None:
-                stop_flag.wait(1)
+                camera = caps[camera_id] = utils.open_camera(camera_id)
+                if camera is None:
+                    with self.lock:
+                        if generation == self.generation and caps is self.caps:
+                            self._invalidate()
+                    stop_flag.wait(.5)
+                    continue
+            if stop_flag.is_set():
+                break
+            try:
+                ret, frame = camera.read()
+            except cv2.error:
+                ret = False
+            captured_at = time.perf_counter()
+            if not ret or frame is None:
+                with self.lock:
+                    if generation == self.generation and caps is self.caps:
+                        self._invalidate()
+                camera.release()
+                caps[camera_id] = None
+                if reopen:
+                    stop_flag.wait(.5)
                 continue
-            ret, frame = camera.read()
-            if not ret:
-                logger.error("No frame returned")
-                stop_flag.wait(1)
-                continue
-            self.sequence += 1
+            with self.lock:
+                if caps is not self.caps:
+                    break
+                self.sequence += 1
             cv2.waitKey(1)
 
             frame.flags.writeable = False
@@ -296,8 +339,8 @@ class ThreadCameras():
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             rgb.setflags(write=False)
             with self.lock:
-                if self.generation == generation:
-                    self.frame_buffers["raw"] = Frame(self.sequence, generation, rgb)
+                if self.generation == generation and caps is self.caps:
+                    self.frame_buffers["raw"] = Frame(self.sequence, generation, rgb, captured_at)
 
         return
 
@@ -308,11 +351,5 @@ class ThreadCameras():
         logger.info("Destroying Threadcamera")
         self.stop_flag.set()
         self.assign_exe.join()
-        self.loop_exe.join()
-
-        # Release all cameras
-        self.release_all_cameras()
-        self.frame_buffers = None
-        self.caps = None
-
+        self.loop_exe.join(timeout=1)
         logger.info("Threadcamera destroyed")

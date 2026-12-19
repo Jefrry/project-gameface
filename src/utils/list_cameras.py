@@ -11,7 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-import concurrent.futures as futures
 import logging
 
 import cv2
@@ -50,18 +49,6 @@ def __open_camera_task(i):
         return (False, i, None)
 
 
-def assign_caps_unblock(caps, i):
-    ret, _, cap = __open_camera_task(i)
-    if not ret:
-        logger.info(f"Camera {i}: Failed to open")
-    if cap is not None:
-        caps[i] = cap
-
-    else:
-        if i in caps:
-            del caps[i]
-
-
 def assign_caps_queue(caps, done_callback: callable, max_search: int):
 
     for i in range(max_search):
@@ -76,8 +63,6 @@ def assign_caps_queue(caps, done_callback: callable, max_search: int):
     done_callback()
 
 
-def open_camera(caps, i):
-    """For swapping camera
-    """
-    pool = futures.ThreadPoolExecutor(max_workers=1)
-    pool.submit(assign_caps_unblock, caps, i)
+def open_camera(i):
+    """Called on the capture worker, never on the UI thread."""
+    return __open_camera_task(i)[2]
