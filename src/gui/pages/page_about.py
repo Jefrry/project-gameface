@@ -90,18 +90,17 @@ class PageAbout(SafeDisposableFrame):
         author_name.grid(row=row, column=0, padx=30, pady=(0, 5), sticky="nw")
         row += 1
 
-        # GitHub link
-        github_url = "https://github.com/Jefrry/project-gameface"
-        github_link = customtkinter.CTkLabel(
+        website = "jefrry.dev"
+        website_link = customtkinter.CTkLabel(
             master=self,
-            text=github_url,
+            text=website,
             text_color=LINK_COLOR,
             cursor="hand2",
             anchor="w",
         )
-        github_link.cget("font").configure(size=SMALL_TEXT_SIZE)
-        github_link.bind("<Button-1>", lambda e: webbrowser.open(github_url))
-        github_link.grid(row=row, column=0, padx=30, pady=(0, 15), sticky="nw")
+        website_link.cget("font").configure(size=SMALL_TEXT_SIZE)
+        website_link.bind("<Button-1>", lambda e: webbrowser.open(f"https://{website}"))
+        website_link.grid(row=row, column=0, padx=30, pady=(0, 15), sticky="nw")
         row += 1
 
         # Separator
