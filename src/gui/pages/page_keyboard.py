@@ -24,6 +24,7 @@ from src.utils.paths import resource_path
 import src.shape_list as shape_list
 from src.config_manager import ConfigManager
 from src.detectors import FaceMesh
+from src.gesture_indicators import GestureIndicators
 from src.gui.balloon import Balloon
 from src.gui.dropdown import Dropdown
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame, SafeDisposableScrollableFrame
@@ -33,8 +34,6 @@ logger = logging.getLogger("PageKeyboard")
 DEFAULT_TRIGGER_TYPE = "hold"
 LIGHT_RED = "#F95245"
 RED = "#E94235"
-GREEN = "#34A853"
-YELLOW = "#FABB05"
 LIGHT_BLUE = "#FBFBFF"
 BLUE = "#1A73E8"
 PAD_X = 40
@@ -54,7 +53,8 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         **kwargs,
     ):
         super().__init__(master, **kwargs)
-        self.is_active = False
+        self.indicators = GestureIndicators(
+            self, lambda: FaceMesh().get_blendshapes(), shape_list.blendshape_indices)
 
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(1, weight=1)
@@ -266,6 +266,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             width=DIV_WIDTH,
         )
 
+        self.indicators.watch(volume_bar)
         volume_bar.grid(row=row,
                         column=0,
                         padx=PAD_X,
@@ -609,35 +610,6 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             div["throttle_time_entry"].configure(fg_color="white")
             self.set_new_keyboard_binding(div)
 
-    def update_volume_preview(self):
-
-        bs = FaceMesh().get_blendshapes()
-
-        for div in self.divs.values():
-
-            if div["selected_gesture"] == "None":
-                continue
-
-            bs_idx = shape_list.blendshape_indices[div["selected_gesture"]]
-            bs_value = bs[bs_idx]
-            div["volume_bar"].set(bs_value)
-
-            slider_value = div["slider"].get() / 100
-            if bs_value > slider_value:
-                div["volume_bar"].configure(progress_color=GREEN)  # green
-            else:
-                div["volume_bar"].configure(progress_color=YELLOW)  # yellow
-
-    def frame_loop(self):
-        if self.is_destroyed:
-            return
-
-        if self.is_active:
-            self.update_volume_preview()
-            self.after(50, self.frame_loop)
-        else:
-            return
-
     def inner_refresh_profile(self):
         """Refresh the page divs to match the new profile
         """
@@ -652,11 +624,16 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
 
     def enter(self):
         super().enter()
-        self.after(1, self.frame_loop)
+        self.indicators.start()
 
     def leave(self):
         super().leave()
+        self.indicators.stop()
         self.wait_for_key(self.waiting_div, self.waiting_button, "cancel")
+
+    def destroy(self):
+        self.indicators.stop()
+        super().destroy()
 
 
 class PageKeyboard(SafeDisposableFrame):
