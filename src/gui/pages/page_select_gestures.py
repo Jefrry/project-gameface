@@ -22,6 +22,7 @@ from src.utils.paths import resource_path
 import src.shape_list as shape_list
 from src.config_manager import ConfigManager
 from src.detectors import FaceMesh
+from src.gesture_indicators import GestureIndicators
 from src.gui.balloon import Balloon
 from src.gui.dropdown import Dropdown
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
@@ -30,8 +31,6 @@ MAX_ROWS = 2
 HELP_ICON_SIZE = (18, 18)
 DIV_WIDTH = 240
 DEFAULT_TRIGGER_TYPE = "single"
-GREEN = "#34A853"
-YELLOW = "#FABB05"
 
 BALLOON_TXT = "Set how prominent your gesture has\nto be in order to trigger the action"
 
@@ -44,7 +43,8 @@ class FrameSelectGesture(SafeDisposableFrame):
         **kwargs,
     ):
         super().__init__(master, **kwargs)
-        self.is_active = False
+        self.indicators = GestureIndicators(
+            self, lambda: FaceMesh().get_blendshapes(), shape_list.blendshape_indices)
 
         self.grid_rowconfigure(MAX_ROWS, weight=1)
         self.grid_columnconfigure(1, weight=1)
@@ -164,6 +164,7 @@ class FrameSelectGesture(SafeDisposableFrame):
                 master=self,
                 width=240,
             )
+            self.indicators.watch(volume_bar)
             volume_bar.grid(row=row,
                             column=column,
                             padx=(20, 20),
@@ -279,47 +280,21 @@ class FrameSelectGesture(SafeDisposableFrame):
 
         ConfigManager().apply_mouse_bindings()
 
-    def update_volume_preview(self):
-
-        bs = FaceMesh().get_blendshapes()
-
-        for div_name, div in self.divs.items():
-
-            if div["selected_gesture"] == "None":
-                continue
-
-            bs_idx = shape_list.blendshape_indices[div["selected_gesture"]]
-            bs_value = 0.0 if bs is None else bs[bs_idx]
-            div["volume_bar"].set(bs_value)
-
-            slider_value = div["slider"].get() / 100
-            if bs_value > slider_value:
-                div["volume_bar"].configure(progress_color=GREEN)  # green
-            else:
-                div["volume_bar"].configure(progress_color=YELLOW)  # yellow
-
-    def frame_loop(self):
-        if self.is_destroyed:
-            return
-
-        if self.is_active:
-            if self.winfo_viewable():
-                self.update_volume_preview()
-            self.after(50, self.frame_loop)
-        else:
-            return
-
     def inner_refresh_profile(self):
         # Create new divs form the new profile
         self.load_initial_keybinds()
 
     def enter(self):
         super().enter()
-        #self.load_initial_keybinds()
-        self.after(1, self.frame_loop)
+        self.indicators.start()
 
     def leave(self):
         super().leave()
+        self.indicators.stop()
+
+    def destroy(self):
+        self.indicators.stop()
+        super().destroy()
 
 
 class PageSelectGestures(SafeDisposableFrame):
