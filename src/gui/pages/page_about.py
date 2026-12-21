@@ -4,6 +4,7 @@ import webbrowser
 
 import customtkinter
 
+from src.localization import Localization
 from src.config_manager import ConfigManager
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
 
@@ -17,7 +18,7 @@ SMALL_TEXT_SIZE = 12
 
 class PageAbout(SafeDisposableFrame):
 
-    def __init__(self, master, **kwargs):
+    def __init__(self, master, localization: Localization, **kwargs):
         super().__init__(master, **kwargs)
         logging.info("Create PageAbout")
 
@@ -29,11 +30,11 @@ class PageAbout(SafeDisposableFrame):
         # Page title
         title_label = customtkinter.CTkLabel(
             master=self,
-            text="About",
+            text="",
             anchor="w",
         )
         title_label.cget("font").configure(size=TITLE_SIZE, weight="bold")
-        title_label.grid(row=row, column=0, padx=30, pady=(25, 15), sticky="nw")
+        title_label.grid(row=row, column=0, padx=30, pady=(20, 10), sticky="nw")
         row += 1
 
         # Application name and version
@@ -48,16 +49,9 @@ class PageAbout(SafeDisposableFrame):
         row += 1
 
         # Description
-        desc_text = (
-            "Project Gameface helps gamers control their mouse cursor "
-            "using head movement and facial gestures.\n\n"
-            "Originally created by Google, this application uses MediaPipe "
-            "Face Landmark Detection to track facial expressions and translate "
-            "them into mouse and keyboard actions."
-        )
         desc_label = customtkinter.CTkLabel(
             master=self,
-            text=desc_text,
+            text="",
             wraplength=500,
             justify=tkinter.LEFT,
             anchor="w",
@@ -74,16 +68,16 @@ class PageAbout(SafeDisposableFrame):
         # Author section
         author_title = customtkinter.CTkLabel(
             master=self,
-            text="Author",
+            text="",
             anchor="w",
         )
         author_title.cget("font").configure(size=16, weight="bold")
-        author_title.grid(row=row, column=0, padx=30, pady=(15, 5), sticky="nw")
+        author_title.grid(row=row, column=0, padx=30, pady=(8, 5), sticky="nw")
         row += 1
 
         author_name = customtkinter.CTkLabel(
             master=self,
-            text="Egor Ilin",
+            text="",
             anchor="w",
         )
         author_name.cget("font").configure(size=TEXT_SIZE)
@@ -93,7 +87,7 @@ class PageAbout(SafeDisposableFrame):
         website = "jefrry.dev"
         website_link = customtkinter.CTkLabel(
             master=self,
-            text=website,
+            text="",
             text_color=LINK_COLOR,
             cursor="hand2",
             anchor="w",
@@ -111,22 +105,16 @@ class PageAbout(SafeDisposableFrame):
         # Technology section
         tech_title = customtkinter.CTkLabel(
             master=self,
-            text="Technology",
+            text="",
             anchor="w",
         )
         tech_title.cget("font").configure(size=16, weight="bold")
-        tech_title.grid(row=row, column=0, padx=30, pady=(15, 5), sticky="nw")
+        tech_title.grid(row=row, column=0, padx=30, pady=(8, 5), sticky="nw")
         row += 1
 
-        tech_text = (
-            "MediaPipe Face Landmark Detection API\n"
-            "MediaPipe BlazeFace Model\n"
-            "MediaPipe FaceMesh Model\n"
-            "MediaPipe Blendshape V2 Model"
-        )
         tech_label = customtkinter.CTkLabel(
             master=self,
-            text=tech_text,
+            text="",
             justify=tkinter.LEFT,
             anchor="w",
             text_color="gray40",
@@ -138,9 +126,22 @@ class PageAbout(SafeDisposableFrame):
         # Disclaimer at bottom
         disclaimer = customtkinter.CTkLabel(
             master=self,
-            text="Disclaimer: Project Gameface is not intended for medical use.",
+            text="",
             text_color="gray60",
             anchor="w",
         )
         disclaimer.cget("font").configure(size=SMALL_TEXT_SIZE)
         disclaimer.grid(row=row, column=0, padx=30, pady=(5, 20), sticky="sw")
+
+        def refresh():
+            title_label.configure(text=localization.text("menu.about"))
+            desc_label.configure(text=localization.text("about.description"))
+            author_title.configure(text=localization.text("about.author"))
+            author_name.configure(text=localization.text("about.name"))
+            website_link.configure(text=localization.text("about.website").format(domain=website))
+            tech_title.configure(text=localization.text("about.technology"))
+            tech_label.configure(text=localization.text("about.details"))
+            disclaimer.configure(text=localization.text("home.disclaimer"))
+
+        localization.subscribe(refresh)
+        refresh()

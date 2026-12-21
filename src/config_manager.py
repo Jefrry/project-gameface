@@ -111,15 +111,22 @@ class ConfigManager(metaclass=Singleton):
         self.profiles.append(new_profile_name)
         logger.info(f"Current profiles: {self.profiles}")
 
-    def rename_profile(self, old_profile_name, new_profile_name):
+    def rename_profile(self, old_profile_name, new_profile_name) -> bool:
         logger.info(f"Rename profile {old_profile_name} to {new_profile_name}")
-        shutil.move(Path(DEFAULT_JSON.parent, old_profile_name),
-                    Path(DEFAULT_JSON.parent, new_profile_name))
+        source = DEFAULT_JSON.parent / old_profile_name
+        target = DEFAULT_JSON.parent / new_profile_name
+        # shutil.move would nest the profile inside an existing directory.
+        if target != source and target.exists():
+            raise FileExistsError(target)
+        source.rename(target)
         self.profiles.remove(old_profile_name)
         self.profiles.append(new_profile_name)
 
         if self.curr_profile_name.get() == old_profile_name:
+            self.curr_profile_path = target
             self.curr_profile_name.set(new_profile_name)
+            return self._remember_profile(new_profile_name)
+        return True
 
 
 
@@ -166,10 +173,19 @@ class ConfigManager(metaclass=Singleton):
             self.after_profile_change(previous_config)
         self.curr_profile_name.set(profile_name)
 
-    def switch_profile(self, profile_name: str):
+    def switch_profile(self, profile_name: str) -> bool:
         logger.info(f"Switching to profile: {profile_name}")
         self.load_profile(profile_name)
-        self.update_settings(default=profile_name)
+        return self._remember_profile(profile_name)
+
+    def _remember_profile(self, profile_name: str) -> bool:
+        # The profile is already active even if saving the preference fails.
+        try:
+            self.update_settings(default=profile_name)
+        except OSError:
+            logger.exception("Could not save the selected profile")
+            return False
+        return True
 
     # ------------------------------- BASIC CONFIG ------------------------------- #
 

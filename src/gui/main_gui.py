@@ -110,6 +110,7 @@ class MainGui():
             "page_about":
                 pages.PageAbout(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_about",
                 )
         }
@@ -139,9 +140,11 @@ class MainGui():
 
         # Profile UI
         self.frame_profile_switcher = frames.FrameProfileSwitcher(
-            self.tk_root, main_gui_callback=self.root_function_callback)
+            self.tk_root, main_gui_callback=self.root_function_callback,
+            localization=self.localization)
         self.frame_profile_editor = frames.FrameProfileEditor(
-            self.tk_root, main_gui_callback=self.root_function_callback)
+            self.tk_root, main_gui_callback=self.root_function_callback,
+            localization=self.localization)
 
     def root_function_callback(self, function_name, args: dict = {}, **kwargs):
         logger.info(f"root_function_callback {function_name} with {args}")

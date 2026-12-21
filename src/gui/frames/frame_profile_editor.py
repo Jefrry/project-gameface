@@ -23,6 +23,9 @@ from PIL import Image
 from src.utils.paths import resource_path
 
 from src.config_manager import ConfigManager
+from src.gui.balloon import Balloon
+from src.gui.profile_dialog import ProfileDialog, add_profile, switch_profile
+from src.localization import Localization
 from src.gui.frames.safe_disposable_frame import SafeDisposableScrollableFrame
 from src.task_killer import TaskKiller
 
@@ -59,6 +62,9 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
     ):
 
         super().__init__(top_level, **kwargs)
+        self.localization = owner_frame.localization
+        self.dialog = partial(ProfileDialog, top_level, self.localization)
+        self.hint = Balloon(top_level, resource_path("assets/images/balloon.png"))
         self.main_gui_callback = main_gui_callback
         self.is_active = False
 
@@ -151,6 +157,7 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
         logger.info(f"Current selected profile {current_profile}")
 
     def rename_button_callback(self, div: dict):
+        self.hint.hide_balloon(div["edit_button"], None)
         # Hide all rename buttons
         for _, hdiv in self.divs.items():
             if hdiv["edit_button"] is None:
@@ -181,17 +188,27 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
     def finish_rename(self, div, event):
 
         if not self.check_profile_name_valid(div, None, None, None):
-            logger.warning("Invalid profile name")
+            self.dialog("invalid")
             return
 
+        name = div["entry_var"].get()
+        old_name = div["profile_name"]
+        if name != old_name:
+            try:
+                saved = ConfigManager().rename_profile(old_name, name)
+            except FileExistsError:
+                self.dialog("duplicate", name)
+                return
+            except OSError:
+                logger.exception("Could not rename profile")
+                self.dialog("rename_error", old_name)
+                return
+            div["profile_name"] = name
+            if not saved:
+                self.dialog("settings_error", name)
+
         div["is_editing"] = False
-
         div["entry"].configure(state="disabled", border_width=0)
-
-        ConfigManager().rename_profile(div["profile_name"],
-                                       div["entry_var"].get())
-
-        div["profile_name"] = div["entry_var"].get()
 
         # Show all rename buttons
         for div_id, div in self.divs.items():
@@ -200,15 +217,22 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
             div["edit_button"].grid()
 
     def remove_button_callback(self, div):
-        ConfigManager().remove_profile(div["profile_name"])
-
-        # If user remove an active profile, roll back to default
-        if div["profile_name"] == ConfigManager().curr_profile_name.get():
-            logger.warning(f"Removing active profile, rollback to default")
-
-            ConfigManager().switch_profile(BACKUP_PROFILE_NAME)
-            # Refresh values in each page
+        name = div["profile_name"]
+        self.hint.hide_balloon(div["bin_button"], None)
+        if not self.dialog("confirm_delete", name).result:
+            return
+        if name == ConfigManager().curr_profile_name.get():
+            # Keep the active profile intact if the fallback cannot be loaded.
+            if not switch_profile(self.winfo_toplevel(), self.localization, BACKUP_PROFILE_NAME):
+                return
             self.main_gui_callback("refresh_profiles")
+
+        try:
+            ConfigManager().remove_profile(name)
+        except OSError:
+            logger.exception("Could not delete profile")
+            self.dialog("delete_error", name)
+            return
 
         self.refresh_frame()
 
@@ -307,11 +331,13 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
 
         # Bin button :  remove div function
         if bin_button is not None:
+            self.hint.register_widget(bin_button, partial(self.localization.text, "profiles.delete"))
             bin_button.configure(
                 command=partial(self.remove_button_callback, div))
 
         # Edit button : rename profile function
         if edit_button is not None:
+            self.hint.register_widget(edit_button, partial(self.localization.text, "profiles.rename"))
             edit_button.configure(
                 command=partial(self.rename_button_callback, div))
         entry_var_trace_id = entry_var.trace(
@@ -331,7 +357,8 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
 
 class FrameProfileEditor():
 
-    def __init__(self, root_window, main_gui_callback: callable, **kwargs):
+    def __init__(self, root_window, main_gui_callback: callable, localization: Localization):
+        self.localization = localization
 
         self.root_window = root_window
         self.main_gui_callback = main_gui_callback
@@ -362,7 +389,7 @@ class FrameProfileEditor():
 
         # Label
         top_label = customtkinter.CTkLabel(master=self.float_window,
-                                           text="User profiles")
+                                           text="")
         top_label.cget("font").configure(size=24)
         top_label.grid(row=0,
                        column=0,
@@ -374,8 +401,7 @@ class FrameProfileEditor():
         # Description label
         des_label = customtkinter.CTkLabel(
             master=self.float_window,
-            text=
-            "With profile manager you can create and manage multiple profiles for each usage, so that you can easily switch between them.",
+            text="",
             wraplength=300,
             justify=tk.LEFT)
         des_label.cget("font").configure(size=14)
@@ -407,13 +433,21 @@ class FrameProfileEditor():
         add_prof_image = customtkinter.CTkImage(
             Image.open(resource_path("assets/images/add_prof.png")), size=(16, 12))
         add_button = customtkinter.CTkButton(master=self.float_window,
-                                             text="Add profile",
+                                             text="",
                                              image=add_prof_image,
                                              fg_color="white",
                                              width=100,
                                              text_color=DARK_BLUE,
                                              command=self.add_button_callback)
         add_button.grid(row=2, column=0, padx=15, pady=5, sticky="nw")
+
+        def refresh():
+            top_label.configure(text=localization.text("profiles.title"))
+            des_label.configure(text=localization.text("profiles.description"))
+            add_button.configure(text=localization.text("profiles.add"))
+
+        localization.subscribe(refresh)
+        refresh()
 
         # Inner scrollable frame
         self.inner_frame = ItemProfileEditor(
@@ -428,8 +462,8 @@ class FrameProfileEditor():
         self.prev_event = None
 
     def add_button_callback(self):
-        ConfigManager().add_profile()
-        self.inner_frame.refresh_frame()
+        if add_profile(self.float_window, self.localization):
+            self.inner_frame.refresh_frame()
 
     def lift_window(self, event):
         """Lift windows when root window get focus
