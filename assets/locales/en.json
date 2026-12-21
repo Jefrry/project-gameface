@@ -19,5 +19,15 @@
     "gestures": "Mouse binding",
     "keyboard": "Keyboard binding",
     "about": "About"
+  },
+  "camera": {
+    "select": "Select a camera",
+    "device": "Camera {id}",
+    "control": "Face control",
+    "hint": "Use facial gestures to control the mouse and keyboard.",
+    "active": "Face control is active",
+    "paused": "Face control is paused",
+    "missing": "Face not detected",
+    "offline": "Camera unavailable"
   }
 }

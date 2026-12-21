@@ -33,14 +33,13 @@ MAX_SEARCH_CAMS = 5
 logger = logging.getLogger("CameraManager")
 
 
-def add_overlay(background, overlay, x, y, width, height):
-
-    background_section = background[y:y + height, x:x + width]
-    overlay_section = overlay[y:y + height, x:x + width]
-    background[y:y + height,
-               x:x + width] = cv2.addWeighted(background_section, 0.3,
-                                              overlay_section, 0.7, 0)
-    return background
+def banner_background(name, icon_x):
+    # Keep only the original icon and tint. The canvas supplies the caption.
+    image = cv2.imread(resource_path(f"assets/images/overlays/{name}.png"))
+    banner = np.empty((108, 640, 3), dtype=np.uint8)
+    banner[:] = image[0, 0, ::-1]
+    banner[:, 32:80] = image[:108, icon_x:icon_x + 48, ::-1]
+    return banner
 
 
 class Frame(NamedTuple):
@@ -66,16 +65,15 @@ class CameraManager(metaclass=Singleton):
         self.preview_key = None
         self.preview_target = (None, None)
 
-        # Overlays
-        self.overlay_active = cv2.cvtColor(
-            cv2.imread(resource_path("assets/images/overlays/active.png"),
-                       cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGB)
-        self.overlay_disabled = cv2.cvtColor(
-            cv2.imread(resource_path("assets/images/overlays/disabled.png"),
-                       cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGB)
-        self.overlay_face_not_detected = cv2.cvtColor(
-            cv2.imread(resource_path("assets/images/overlays/face_not_detected.png"),
-                       cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGB)
+        self.preview_status = None
+        self.banner_size = (640, 480)
+        self.banners = {
+            "active": banner_background("active", 112),
+            "paused": banner_background("disabled", 106),
+            "missing": banner_background("face_not_detected", 142),
+        }
+
+        self.preview_banners = self.banners
 
         # Use dict for pass as reference
         self.frame_buffers = {
@@ -123,6 +121,7 @@ class CameraManager(metaclass=Singleton):
     def get_debug_frame(self):
         frame = self.latest_frame()
         if not self.is_active:
+            self.preview_status = None
             return self.placeholder_im
 
         generation, location = self.preview_target
@@ -135,17 +134,34 @@ class CameraManager(metaclass=Singleton):
         if point and config["use_transformation_matrix"]:
             center = (config["fix_width"] // 2, config["fix_height"] // 2)
 
-        key = (frame.generation, frame.number, active, point, center)
+        if frame.offline:
+            status = "offline"
+        elif not active:
+            status = "paused"
+        elif point is None:
+            status = "missing"
+        else:
+            status = "active"
+
+        key = (frame.generation, frame.number, status, point, center)
+        self.preview_status = status
         if key != self.preview_key:
             preview = frame.image.copy()
-            if not active:
-                add_overlay(preview, self.overlay_disabled, 0, 0, 640, 108)
-            elif point is None:
-                add_overlay(preview, self.overlay_face_not_detected, 0, 0, 640, 108)
-            elif center:
+            height, width = preview.shape[:2]
+            if self.banner_size != (width, height):
+                # Match the proportion of the 108 px strip on the 480 px preview.
+                size = (width, max(1, round(height * 108 / 480)))
+                self.preview_banners = {
+                    name: cv2.resize(image, size) for name, image in self.banners.items()
+                }
+                self.banner_size = (width, height)
+            banner = self.preview_banners["missing" if status == "offline" else status]
+            strip = preview[:banner.shape[0]]
+            cv2.addWeighted(strip, 0.3, banner, 0.7, 0, dst=strip)
+            if center:
                 cv2.line(preview, center, point, (0, 255, 0), 3)
                 cv2.circle(preview, point, 6, (255, 0, 0), -1)
-            else:
+            elif point:
                 cv2.circle(preview, point, 4, (255, 255, 255), -1)
             self.frame_buffers["debug"] = preview
             self.preview_key = key

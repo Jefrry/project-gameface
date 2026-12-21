@@ -22,6 +22,7 @@ from src.utils.paths import resource_path
 from src.camera_manager import CameraManager
 from src.config_manager import ConfigManager
 from src.gui.frames.camera_preview import CameraPreview
+from src.localization import Localization
 
 logger = logging.getLogger("PageSelectCamera")
 
@@ -34,14 +35,14 @@ MAX_ROWS = 10
 class PageSelectCamera(CameraPreview):
     preview_size = (CANVAS_WIDTH, CANVAS_HEIGHT)
 
-    def __init__(self, master, **kwargs):
+    def __init__(self, master, localization: Localization, **kwargs):
         super().__init__(master, **kwargs)
 
         self.grid_rowconfigure(MAX_ROWS, weight=1)
         self.grid_columnconfigure(1, weight=1)
 
         # Top text
-        top_label = customtkinter.CTkLabel(master=self, text="Camera")
+        top_label = customtkinter.CTkLabel(master=self, text="")
         top_label.cget("font").configure(size=24)
         top_label.grid(row=0,
                        column=0,
@@ -51,7 +52,7 @@ class PageSelectCamera(CameraPreview):
                        columnspan=2)
 
         # Label
-        self.label = customtkinter.CTkLabel(master=self, text="Select a Camera")
+        self.label = customtkinter.CTkLabel(master=self, text="")
         self.label.cget("font").configure(size=16, weight="bold")
         self.label.grid(row=1, column=0, padx=10, pady=(20, 10), sticky="nw")
 
@@ -80,7 +81,19 @@ class PageSelectCamera(CameraPreview):
                                                   image=self.placeholder_im,
                                                   anchor=tkinter.NW)
         self.new_photo = None
-        self.latest_camera_list = []
+        self.localization = localization
+
+        def refresh():
+            top_label.configure(text=localization.text("menu.camera"))
+            self.label.configure(text=localization.text("camera.select"))
+            for radio in self.radios:
+                radio.configure(text=self.device_label(radio.cget("value")))
+
+        localization.subscribe(refresh)
+        refresh()
+
+    def device_label(self, camera_id):
+        return self.localization.text("camera.device").format(id=camera_id)
 
     def load_initial_config(self):
         """ Update radio buttons to match CameraManager
@@ -95,7 +108,7 @@ class PageSelectCamera(CameraPreview):
         for row_i, cam_id in enumerate(new_camera_list):
 
             radio = customtkinter.CTkRadioButton(master=self,
-                                                 text=f"Camera {cam_id}",
+                                                 text=self.device_label(cam_id),
                                                  command=self.radiobutton_event,
                                                  variable=self.radio_var,
                                                  value=cam_id)
@@ -107,7 +120,7 @@ class PageSelectCamera(CameraPreview):
         target_id = ConfigManager().config["camera_id"]
         self.radios = radios
         for radio in self.radios:
-            if f"Camera {target_id}" == radio.cget("text"):
+            if radio.cget("value") == target_id:
                 radio.select()
                 self.prev_radio_value = self.radio_var.get()
                 logger.info(f"Set initial camera to {target_id}")

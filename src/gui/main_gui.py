@@ -66,6 +66,7 @@ class MainGui():
         # Create Preview frame
         self.frame_preview = frames.FrameCamPreview(self.tk_root,
                                                     self.cam_preview_callback,
+                                                    localization=self.localization,
                                                     logger_name="frame_preview")
         self.frame_preview.grid(row=1,
                                 column=0,
@@ -85,6 +86,7 @@ class MainGui():
             "page_camera":
                 pages.PageSelectCamera(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_camera",
                 ),
             "page_cursor":

@@ -19,7 +19,7 @@ from PIL import Image, ImageTk
 
 from src.utils.paths import resource_path
 from src.camera_manager import CameraManager
-from src.config_manager import ConfigManager
+from src.localization import Localization
 from src.controllers import MouseController
 from src.gui.frames.camera_preview import CameraPreview
 
@@ -32,11 +32,12 @@ TOGGLE_ICON_SIZE = (32, 20)
 class FrameCamPreview(CameraPreview):
     preview_size = (CANVAS_WIDTH, CANVAS_HEIGHT)
 
-    def __init__(self, master, master_callback: callable, **kwargs):
+    def __init__(self, master, master_callback: callable, localization: Localization, **kwargs):
         super().__init__(master, **kwargs)
 
         self.grid_rowconfigure(2, weight=1)
         self.grid_columnconfigure(0, weight=1)
+        self.localization = localization
         self.configure(fg_color=LIGHT_BLUE)
 
         # Canvas.
@@ -51,26 +52,17 @@ class FrameCamPreview(CameraPreview):
                                      bd=0,
                                      relief='ridge',
                                      highlightthickness=0)
-        self.canvas.grid(row=0, column=0, padx=10, pady=10, sticky="sw")
+        self.canvas.grid(row=0, column=0, columnspan=2, padx=10, pady=10, sticky="sw")
 
-        # Toggle label
-        self.toggle_label = customtkinter.CTkLabel(master=self,
-                                                   compound='right',
-                                                   text="Face control",
-                                                   text_color="black",
-                                                   justify=tkinter.LEFT)
+        self.toggle_label = customtkinter.CTkLabel(self, text="", text_color="black")
         self.toggle_label.cget("font").configure(size=14)
-        self.toggle_label.grid(row=1,
-                               column=0,
-                               padx=(10, 0),
-                               pady=5,
-                               sticky="nw")
+        self.toggle_label.grid(row=1, column=0, padx=(10, 0), pady=5, sticky="w")
 
         # Toggle switch
         self.toggle_switch = customtkinter.CTkSwitch(
             master=self,
             text="",
-            width=200,
+            width=40,
             border_color="transparent",
             switch_height=18,
             switch_width=32,
@@ -80,34 +72,35 @@ class FrameCamPreview(CameraPreview):
             onvalue=1,
             offvalue=0,
         )
-        if ConfigManager().config["auto_play"]:
-            self.toggle_switch.select()
+        self.toggle_switch.grid(row=1, column=1, padx=(0, 10), pady=5, sticky="e")
 
-        self.toggle_switch.grid(row=1,
-                                column=0,
-                                padx=(100, 0),
-                                pady=5,
-                                sticky="nw")
+        self.hint = customtkinter.CTkLabel(
+            self, text="", text_color="#444746", justify=tkinter.LEFT, wraplength=216)
+        self.hint.cget("font").configure(size=12)
+        self.hint.grid(row=2, column=0, columnspan=2, padx=10, pady=5, sticky="nw")
 
-        # Toggle label
-        self.toggle_label = customtkinter.CTkLabel(
-            master=self,
-            compound='right',
-            text="Allow facial gestures to control\nyour actions. ",
-            text_color="#444746",
-            justify=tkinter.LEFT)
-        self.toggle_label.cget("font").configure(size=12)
-        self.toggle_label.grid(row=2,
-                               column=0,
-                               padx=(10, 0),
-                               pady=5,
-                               sticky="nw")
-
-        # Set first image.
         self.canvas_im = self.canvas.create_image(
             0, 0, image=self.placeholder_im, anchor=tkinter.NW)
+        self.caption = self.canvas.create_text(
+            120, 18, fill="white", font=("Segoe UI", -13, "bold"))
+        self.status = None
+        localization.subscribe(self.refresh_text)
+        self.refresh_text()
+
+    def refresh_text(self):
+        self.toggle_label.configure(text=self.localization.text("camera.control"))
+        self.hint.configure(text=self.localization.text("camera.hint"))
+        self.refresh_caption()
+
+    def refresh_caption(self):
+        text = self.localization.text(f"camera.{self.status}") if self.status else ""
+        self.canvas.itemconfigure(self.caption, text=text)
 
     def preview_frame(self):
         camera = CameraManager()
         if not camera.is_destroyed:
-            return camera.get_debug_frame()
+            frame = camera.get_debug_frame()
+            if self.status != camera.preview_status:
+                self.status = camera.preview_status
+                self.refresh_caption()
+            return frame
