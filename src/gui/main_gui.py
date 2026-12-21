@@ -51,6 +51,7 @@ class MainGui():
         # Create menu frame and assign callbacks
         self.frame_menu = frames.FrameMenu(self.tk_root,
                                            self.root_function_callback,
+                                           localization=self.localization,
                                            height=360,
                                            width=260,
                                            logger_name="frame_menu")
@@ -143,7 +144,6 @@ class MainGui():
         # Basic page navigate
         if function_name == "change_page":
             self.change_page(args["target"])
-            self.frame_menu.set_tab_active(tab_name=args["target"])
 
         # Profiles
         elif function_name == "show_profile_switcher":
@@ -180,6 +180,7 @@ class MainGui():
                 page.grid()
                 self.pages[target_page_name].enter()
                 self.curr_page_name = target_page_name
+                self.frame_menu.set_tab_active(target_page_name)
 
             else:
                 page.grid_remove()

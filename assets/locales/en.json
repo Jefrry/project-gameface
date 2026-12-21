@@ -4,6 +4,20 @@
     "cancel": "Cancel"
   },
   "home": {
-    "title": "Project Gameface Gesture Settings"
+    "title": "Project Gameface Gesture Settings",
+    "description": "Project Gameface helps gamers control their mouse cursor using their head movement and facial gestures.",
+    "disclaimer": "Disclaimer: Project Gameface is not intended for medical use.",
+    "camera": "Select a camera to track your actions",
+    "cursor": "Adjust how fast the cursor moves in each direction",
+    "gestures": "Assign facial gestures to mouse actions",
+    "keyboard": "Assign facial gestures to keyboard shortcuts"
+  },
+  "menu": {
+    "home": "Home",
+    "camera": "Camera",
+    "cursor": "Cursor speed",
+    "gestures": "Mouse binding",
+    "keyboard": "Keyboard binding",
+    "about": "About"
   }
 }

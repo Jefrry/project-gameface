@@ -23,7 +23,7 @@ from src.utils.paths import resource_path
 
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
 
-BTN_SIZE = (225, 86)
+SECTIONS = ("camera", "cursor", "gestures", "keyboard")
 HOME_IM_SIZE = (441, 215)
 LANGUAGE_MENU_WIDTH = 120
 
@@ -37,9 +37,6 @@ class PageHome(SafeDisposableFrame):
         self.grid_rowconfigure(6, weight=1)
         self.grid_columnconfigure(1, weight=1)
 
-        self.canvas_width = 320
-        self.canvas_height = 240
-
         header = customtkinter.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, columnspan=2, padx=20, pady=20, sticky="ew")
         header.grid_columnconfigure(0, weight=1)
@@ -51,6 +48,11 @@ class PageHome(SafeDisposableFrame):
 
         def refresh():
             title.configure(text=localization.text("home.title"))
+            des_label.configure(text=localization.text("home.description"))
+            disc_label.configure(text=localization.text("home.disclaimer"))
+            for section, (heading, hint) in cards.items():
+                heading.configure(text=localization.text(f"menu.{section}"))
+                hint.configure(text=localization.text(f"home.{section}"))
             language_menu.set(LANGUAGES[localization.language])
 
         def select_language(label):
@@ -63,93 +65,21 @@ class PageHome(SafeDisposableFrame):
         language_menu = customtkinter.CTkOptionMenu(
             header, values=list(codes), width=LANGUAGE_MENU_WIDTH, command=select_language)
         language_menu.grid(row=0, column=1, sticky="e")
+
+        des_label = customtkinter.CTkLabel(self, text="", wraplength=480, justify=tkinter.CENTER)
+        des_label.grid(row=1, column=0, columnspan=2, padx=20, pady=5, sticky="new")
+        disc_label = customtkinter.CTkLabel(
+            self, text="", wraplength=700, text_color="gray60", justify=tkinter.CENTER)
+        disc_label.grid(row=2, column=0, columnspan=2, padx=20, pady=(5, 10), sticky="new")
+
+        cards = {}
+        for row, section in enumerate(SECTIONS, start=3):
+            command = partial(root_callback, function_name="change_page",
+                              args={"target": f"page_{section}"})
+            cards[section] = self._navigation_card(row, section, command)
+
         localization.subscribe(refresh)
         refresh()
-
-        # Description
-        des_txt = "Project Gameface helps gamers control their mouse cursor using their head movement and facial gestures."
-        des_label = customtkinter.CTkLabel(master=self,
-                                           text=des_txt,
-                                           wraplength=400,
-                                           justify=tkinter.CENTER)
-        des_label.cget("font").configure(size=14)
-        des_label.grid(row=1,
-                       column=0,
-                       padx=20,
-                       pady=(5, 5),
-                       sticky="new",
-                       columnspan=2)
-
-        # Disclaimer
-        disc_txt = "Disclaimer: Project Gameface is not intended for medical use."
-        disc_label = customtkinter.CTkLabel(master=self,
-                                            text=disc_txt,
-                                            wraplength=700,
-                                            text_color="gray60",
-                                            justify=tkinter.CENTER)
-        disc_label.cget("font").configure(size=14)
-        disc_label.grid(row=2,
-                        column=0,
-                        padx=20,
-                        pady=(5, 10),
-                        sticky="new",
-                        columnspan=2)
-
-        # Page camera btn
-        page_camera_btn_im = customtkinter.CTkImage(
-            Image.open(resource_path("assets/images/page_camera_btn.png")), size=BTN_SIZE)
-        page_camera_btn = customtkinter.CTkButton(
-            master=self,
-            text="",
-            border_width=0,
-            corner_radius=12,
-            image=page_camera_btn_im,
-            command=partial(root_callback,
-                            function_name="change_page",
-                            args={"target": "page_camera"}))
-        page_camera_btn.grid(row=3, column=0, padx=80, pady=10, sticky="nw")
-
-        # Page cursor btn
-        page_cursor_btn_im = customtkinter.CTkImage(
-            Image.open(resource_path("assets/images/page_cursor_btn.png")), size=BTN_SIZE)
-        page_cursor_btn = customtkinter.CTkButton(
-            master=self,
-            text="",
-            border_width=0,
-            corner_radius=12,
-            image=page_cursor_btn_im,
-            command=partial(root_callback,
-                            function_name="change_page",
-                            args={"target": "page_cursor"}))
-        page_cursor_btn.grid(row=4, column=0, padx=80, pady=10, sticky="nw")
-
-        # Page gestures btn
-        page_gestures_btn_im = customtkinter.CTkImage(
-            Image.open(resource_path("assets/images/page_gestures_btn.png")), size=BTN_SIZE)
-        page_gestures_btn = customtkinter.CTkButton(
-            master=self,
-            text="",
-            border_width=0,
-            corner_radius=12,
-            image=page_gestures_btn_im,
-            command=partial(root_callback,
-                            function_name="change_page",
-                            args={"target": "page_gestures"}))
-        page_gestures_btn.grid(row=5, column=0, padx=80, pady=10, sticky="nw")
-
-        # Page keyboard btn
-        page_keyboard_btn_im = customtkinter.CTkImage(
-            Image.open(resource_path("assets/images/page_keyboard_btn.png")), size=BTN_SIZE)
-        page_keyboard_btn = customtkinter.CTkButton(
-            master=self,
-            text="",
-            border_width=0,
-            corner_radius=12,
-            image=page_keyboard_btn_im,
-            command=partial(root_callback,
-                            function_name="change_page",
-                            args={"target": "page_keyboard"}))
-        page_keyboard_btn.grid(row=6, column=0, padx=80, pady=10, sticky="nw")
 
         # home image
         home_im = customtkinter.CTkImage(
@@ -160,3 +90,26 @@ class PageHome(SafeDisposableFrame):
                                        height=HOME_IM_SIZE[1],
                                        text="")
         label.grid(row=3, column=1, padx=20, pady=20, rowspan=3, sticky="we")
+
+    def _navigation_card(self, row, section, command):
+        card = customtkinter.CTkFrame(self, width=320, height=86, corner_radius=12,
+                                      fg_color="white", cursor="hand2")
+        card.grid(row=row, column=0, padx=60, pady=10, sticky="nw")
+        card.grid_propagate(False)
+        # Reuse the icon without the English heading and description.
+        with Image.open(resource_path(f"assets/images/page_{section}_btn.png")) as image:
+            icon = customtkinter.CTkImage(image.crop((0, 0, 28, 36)), size=(28, 36))
+        symbol = customtkinter.CTkLabel(card, image=icon, text="")
+        symbol.grid(row=0, column=0, padx=(12, 8), pady=(4, 0))
+        heading = customtkinter.CTkLabel(card, text="", text_color="black",
+                                        font=customtkinter.CTkFont(size=16, weight="bold"))
+        heading.grid(row=0, column=1, sticky="w", pady=(4, 0))
+        hint = customtkinter.CTkLabel(card, text="", wraplength=254, text_color="gray45",
+                                     justify=tkinter.LEFT, anchor="nw", height=1)
+        hint.grid(row=1, column=1, sticky="nw")
+
+        for widget in (card, symbol, heading, hint):
+            widget.bind("<Button-1>", lambda event: command())
+            widget.bind("<Enter>", lambda event: card.configure(fg_color="#E8F0FE"))
+            widget.bind("<Leave>", lambda event: card.configure(fg_color="white"))
+        return heading, hint
