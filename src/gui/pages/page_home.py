@@ -18,17 +18,19 @@ from functools import partial
 
 import customtkinter
 from PIL import Image
+from src.localization import LANGUAGES, Localization
 from src.utils.paths import resource_path
 
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
 
 BTN_SIZE = (225, 86)
 HOME_IM_SIZE = (441, 215)
+LANGUAGE_MENU_WIDTH = 120
 
 
 class PageHome(SafeDisposableFrame):
 
-    def __init__(self, master, root_callback: callable, **kwargs):
+    def __init__(self, master, root_callback: callable, localization: Localization, **kwargs):
         super().__init__(master, **kwargs)
         logging.info("Create PageHome")
 
@@ -38,16 +40,31 @@ class PageHome(SafeDisposableFrame):
         self.canvas_width = 320
         self.canvas_height = 240
 
-        # Top text
-        top_label = customtkinter.CTkLabel(
-            master=self, text="Project Gameface Gesture Settings")
-        top_label.cget("font").configure(size=24)
-        top_label.grid(row=0,
-                       column=0,
-                       padx=20,
-                       pady=20,
-                       sticky="new",
-                       columnspan=2)
+        header = customtkinter.CTkFrame(self, fg_color="transparent")
+        header.grid(row=0, column=0, columnspan=2, padx=20, pady=20, sticky="ew")
+        header.grid_columnconfigure(0, weight=1)
+        title = customtkinter.CTkLabel(header, text="")
+        title.cget("font").configure(size=24)
+        title.grid(row=0, column=0, padx=(LANGUAGE_MENU_WIDTH, 0))
+
+        codes = {label: code for code, label in LANGUAGES.items()}
+
+        def refresh():
+            title.configure(text=localization.text("home.title"))
+            language_menu.set(LANGUAGES[localization.language])
+
+        def select_language(label):
+            try:
+                localization.select(codes[label])
+            except OSError:
+                self.logger.exception("Could not save interface language")
+                refresh()
+
+        language_menu = customtkinter.CTkOptionMenu(
+            header, values=list(codes), width=LANGUAGE_MENU_WIDTH, command=select_language)
+        language_menu.grid(row=0, column=1, sticky="e")
+        localization.subscribe(refresh)
+        refresh()
 
         # Description
         des_txt = "Project Gameface helps gamers control their mouse cursor using their head movement and facial gestures."

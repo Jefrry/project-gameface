@@ -131,3 +131,5 @@ dmypy.json
 log.txt
 
 /benchmarks/
+/configs/settings.json
+/configs/settings.tmp

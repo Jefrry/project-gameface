@@ -21,13 +21,13 @@ import tkinter as tk
 from pathlib import Path
 
 from src.singleton_meta import Singleton
-from src.task_killer import TaskKiller
 from src.utils.paths import resource_path
 
 
 VERSION = "0.6.1"
 
 DEFAULT_JSON = Path(resource_path("configs/default.json"))
+SETTINGS_JSON = DEFAULT_JSON.with_name("settings.json")
 BACKUP_PROFILE = Path(resource_path("configs/default"))
 
 logger = logging.getLogger("ConfigManager")
@@ -51,21 +51,39 @@ class ConfigManager(metaclass=Singleton):
         self.is_started = False
 
         self.profiles = self.list_profile()
+        self.settings = self._read_settings()
+
+    @staticmethod
+    def _read_settings():
+        # Older installations only have default.json.
+        for path in (SETTINGS_JSON, DEFAULT_JSON):
+            if path.is_file():
+                try:
+                    with path.open(encoding="utf-8") as file:
+                        settings = json.load(file)
+                    if isinstance(settings, dict):
+                        return settings
+                except (OSError, ValueError):
+                    logger.exception("Could not read %s", path)
+        return {}
+
+    def update_settings(self, **changes):
+        settings = {**self.settings, **changes}
+        temporary = SETTINGS_JSON.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as file:
+            json.dump(settings, file)
+        temporary.replace(SETTINGS_JSON)
+        self.settings = settings
 
     def start(self):
         if not self.is_started:
             logger.info("Start ConfigManager singleton")
-            if not DEFAULT_JSON.is_file():
-                logger.critical(f"Missing {DEFAULT_JSON}, exit program...")
-                TaskKiller().exit()
-
             try:
-                with open(DEFAULT_JSON) as f:
-                    self.load_profile(json.load(f)["default"])
+                self.load_profile(self.settings["default"])
             except Exception as e:
                 logging.error(e)
                 logging.error(
-                    f"Failed to load default profile {DEFAULT_JSON}, using first profile instead."
+                    "Failed to load default profile, using first profile instead."
                 )
                 self.load_profile(self.list_profile()[0])
             self.is_started = True
@@ -151,8 +169,7 @@ class ConfigManager(metaclass=Singleton):
     def switch_profile(self, profile_name: str):
         logger.info(f"Switching to profile: {profile_name}")
         self.load_profile(profile_name)
-        with open(DEFAULT_JSON, "w") as f:
-            json.dump({"default": profile_name}, f)
+        self.update_settings(default=profile_name)
 
     # ------------------------------- BASIC CONFIG ------------------------------- #
 

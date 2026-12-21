@@ -1,0 +1,9 @@
+{
+  "common": {
+    "apply": "Применить",
+    "cancel": "Отмена"
+  },
+  "home": {
+    "title": "Настройки жестов Project Gameface"
+  }
+}

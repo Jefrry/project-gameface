@@ -21,6 +21,7 @@ from PIL import Image
 import src.gui.frames as frames
 import src.gui.pages as pages
 from src.config_manager import ConfigManager
+from src.localization import Localization
 from src.controllers import MouseController
 
 from src.utils.paths import resource_path
@@ -37,6 +38,7 @@ class MainGui():
         logger.info("Init MainGui")
         super().__init__()
         self.tk_root = tk_root
+        self.localization = Localization(ConfigManager())
 
         self.tk_root.geometry("1024x658")
         self.tk_root.title(f"Project Gameface {ConfigManager().version}")
@@ -76,6 +78,7 @@ class MainGui():
         self.pages = {
             "page_home":
                 pages.PageHome(master=self.tk_root,
+                               localization=self.localization,
                                logger_name="page_home",
                                root_callback=self.root_function_callback),
             "page_camera":

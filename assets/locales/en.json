@@ -1,0 +1,9 @@
+{
+  "common": {
+    "apply": "Apply",
+    "cancel": "Cancel"
+  },
+  "home": {
+    "title": "Project Gameface Gesture Settings"
+  }
+}
