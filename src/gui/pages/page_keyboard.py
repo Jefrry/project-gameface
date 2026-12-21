@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import logging
+import math
 import tkinter as tk
 import uuid
 from functools import partial
@@ -43,8 +44,6 @@ HELP_ICON_SIZE = (18, 18)
 A_BUTTON_SIZE = (96, 48)
 BIN_ICON_SIZE = (24, 24)
 
-BALLOON_TXT = "Set how prominent your gesture has\nto be in order to trigger the action"
-
 
 class FrameSelectKeyboard(SafeDisposableScrollableFrame):
 
@@ -55,6 +54,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         **kwargs,
     ):
         super().__init__(master, **kwargs)
+        self.localization = localization
         self.indicators = GestureIndicators(
             self, lambda: FaceMesh().get_blendshapes(), shape_list.blendshape_indices)
 
@@ -91,16 +91,35 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             Image.open(resource_path("assets/images/bin.png")).resize(BIN_ICON_SIZE),
             size=BIN_ICON_SIZE)
 
-        self.wait_for_key_bind_id = None
         self.next_empty_row = 0
         self.waiting_div = None
-        self.waiting_button = None
         self.slider_dragging = False
 
         # Divs
         self.divs = {}
         self.load_initial_keybinds()
-        localization.subscribe(lambda: self.shared_dropdown.refresh_labels(self.divs.values()))
+        localization.subscribe(self.refresh_labels)
+
+    def refresh_labels(self):
+        self.shared_dropdown.refresh_labels(self.divs.values())
+        for div in self.divs.values():
+            self.refresh_row_labels(div)
+
+    def refresh_row_labels(self, div):
+        text = self.localization.text
+        div["tips_label"].configure(text=text("gestures.threshold"))
+        div["subtle_label"].configure(text=text("gestures.subtle"))
+        div["exaggerated_label"].configure(text=text("gestures.exaggerated"))
+        div["hold_mode_checkbox"].configure(text=text("keyboard.hold"))
+        div["throttle_time_label"].configure(text=text("keyboard.interval"))
+        div["interval_error"].configure(text=text("keyboard.invalid_interval"))
+        self.show_key_status(div, div["key_status"])
+
+    def show_key_status(self, div, status):
+        div["key_status"] = status
+        div["key_message"].configure(
+            text=self.localization.text(f"keyboard.{status}") if status else "",
+            text_color=BLUE if status == "waiting" else RED)
 
     def load_initial_keybinds(self):
         """Load default from config and set the UI
@@ -112,34 +131,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             div = self.create_div(self.next_empty_row, div_name, gesture_name,
                                   bind_info)
 
-            # Handle backward compatibility: old bindings have 4 elements, new ones have 6
-            if len(bind_info) >= 6:
-                hold_mode = bind_info[4]
-                throttle_time_ms = bind_info[5]
-            else:
-                hold_mode = True  # Default to hold mode for backward compatibility
-                throttle_time_ms = 200.0  # Default throttle time
-
-            # Show elements related to gesture
-            div["selected_gesture"] = gesture_name
             div["entry_field"].configure(image=self.blank_a_button_image)
-            div["slider"].set(int(bind_info[2] * 100))
-            div["hold_mode_var"].set(hold_mode)
-            div["throttle_time_entry"].delete(0, tk.END)
-            div["throttle_time_entry"].insert(0, str(int(throttle_time_ms)))
-            
-            # Show/hide elements based on hold mode
-            div["combobox"].grid()
-            div["tips_label"].grid()
-            div["subtle_label"].grid()
-            div["slider"].grid()
-            div["volume_bar"].grid()
-            div["hold_mode_checkbox"].grid()
-            
-            if not hold_mode:
-                div["throttle_time_label"].grid()
-                div["throttle_time_entry"].grid()
-            
             self.shared_dropdown.disable_item(gesture_name)
             self.divs[div_name] = div
             self.next_empty_row += 1
@@ -172,6 +164,8 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
 
     def bin_button_callback(self, div_name, event):
         div = self.divs[div_name]
+        if self.waiting_div == div_name:
+            self.cancel_key_capture()
         self.remove_div(div_name)
         self.remove_keybind(div["selected_key_action"], div["selected_gesture"])
 
@@ -183,9 +177,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         div = self.divs[div_name]
 
         for widget in div.values():
-            if isinstance(
-                    widget, customtkinter.windows.widgets.core_widget_classes.
-                    CTkBaseClass):
+            if isinstance(widget, tk.Widget) and widget.master is self:
                 widget.grid_forget()
                 widget.destroy()
 
@@ -233,11 +225,15 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             "<ButtonRelease-1>",
             partial(self.button_click_callback, div_name, entry_field))
 
+        entry_field.bind("<KeyPress>", partial(self.wait_for_key, div_name, entry_field))
         entry_field.grid(row=row,
                          column=0,
                          padx=PAD_X,
                          pady=(10, 10),
                          sticky="nw")
+
+        key_message = customtkinter.CTkLabel(self, text="")
+        key_message.grid(row=row, column=0, padx=(184, 10), pady=(18, 10), sticky="nw")
 
         # Combobox
         drop = customtkinter.CTkOptionMenu(master=self,
@@ -252,7 +248,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         tips_label = customtkinter.CTkLabel(master=self,
                                             image=self.help_icon,
                                             compound='right',
-                                            text="Gesture size",
+                                            text="",
                                             text_color="#5E5E5E",
                                             justify='left')
         tips_label.cget("font").configure(size=12)
@@ -261,7 +257,8 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
                         padx=PAD_X,
                         pady=(92, 10),
                         sticky="nw")
-        self.shared_info_balloon.register_widget(tips_label, BALLOON_TXT)
+        self.shared_info_balloon.register_widget(
+            tips_label, partial(self.localization.text, "gestures.hint"))
 
         # Volume bar
         volume_bar = customtkinter.CTkProgressBar(
@@ -297,23 +294,20 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
                     pady=(142, 10),
                     sticky="nw")
 
-        # Subtle, Exaggerated
-        subtle_label = customtkinter.CTkLabel(master=self,
-                                              text="Subtle\t\t\t   Exaggerated",
-                                              text_color="#868686",
-                                              justify=tk.LEFT)
-        subtle_label.cget("font").configure(size=11)
-        subtle_label.grid(row=row,
-                          column=0,
-                          padx=PAD_X,
-                          pady=(158, 10),
-                          sticky="nw")
+        scale = customtkinter.CTkFrame(self, width=DIV_WIDTH, height=28, fg_color="transparent")
+        scale.grid(row=row, column=0, padx=PAD_X, pady=(158, 10), sticky="nw")
+        scale.pack_propagate(False)
+        scale_font = customtkinter.CTkFont(size=11)
+        subtle_label = customtkinter.CTkLabel(scale, text="", text_color="#868686", font=scale_font)
+        subtle_label.pack(side=tk.LEFT)
+        exaggerated_label = customtkinter.CTkLabel(scale, text="", text_color="#868686", font=scale_font)
+        exaggerated_label.pack(side=tk.RIGHT)
 
         # Hold mode checkbox
         hold_mode_var = tk.BooleanVar(value=hold_mode)
         hold_mode_checkbox = customtkinter.CTkCheckBox(
             master=self,
-            text="Hold key when gesture is active",
+            text="",
             variable=hold_mode_var,
             command=partial(self.hold_mode_checkbox_callback, div_name))
         hold_mode_checkbox.cget("font").configure(size=12)
@@ -326,7 +320,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         # Throttle time input (shown when hold mode is off)
         throttle_time_label = customtkinter.CTkLabel(
             master=self,
-            text="Throttle time (ms):",
+            text="", height=20,
             text_color="#5E5E5E",
             justify='left')
         throttle_time_label.cget("font").configure(size=12)
@@ -340,39 +334,33 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             master=self,
             width=100,
             placeholder_text="200")
-        throttle_time_entry.insert(0, str(int(throttle_time_ms)))
+        interval_text = str(throttle_time_ms)
+        throttle_time_entry.insert(0, interval_text.removesuffix(".0"))
         throttle_time_entry.bind(
             "<KeyRelease>",
             partial(self.throttle_time_entry_callback, div_name))
-        throttle_time_entry.bind(
-            "<FocusOut>",
-            partial(self.throttle_time_entry_focusout_callback, div_name))
+        interval_error = customtkinter.CTkLabel(self, text="", text_color=RED)
+        interval_error.grid(row=row, column=0, padx=(154, 10), pady=(228, 10), sticky="nw")
+        interval_error.grid_remove()
         throttle_time_entry.grid(row=row,
                                  column=0,
                                  padx=PAD_X,
                                  pady=(228, 10),
                                  sticky="nw")
 
-        # Hide element related to gesture
-        drop.grid_remove()
-        tips_label.grid_remove()
-        slider.grid_remove()
-        volume_bar.grid_remove()
-        subtle_label.grid_remove()
-        hold_mode_checkbox.grid_remove()
-        throttle_time_label.grid_remove()
-        throttle_time_entry.grid_remove()
-
-        # Show/hide throttle inputs based on hold mode
-        if not hold_mode:
-            throttle_time_label.grid()
-            throttle_time_entry.grid()
-
-        return {
+        div = {
+            "scale": scale,
+            "exaggerated_label": exaggerated_label,
+            "key_message": key_message,
+            "key_status": None,
+            "interval_error": interval_error,
+            "interval_ms": throttle_time_ms,
+            "invalid_interval": False,
             "entry_field": entry_field,
             "combobox": drop,
             "tips_label": tips_label,
             "slider": slider,
+            "threshold": thres,
             "volume_bar": volume_bar,
             "subtle_label": subtle_label,
             "hold_mode_checkbox": hold_mode_checkbox,
@@ -384,6 +372,29 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             "remove_button": remove_button
         }
 
+        self.refresh_row_labels(div)
+        self.refresh_controls(div)
+        return div
+
+    @staticmethod
+    def refresh_controls(div):
+        has_key = div["selected_key_action"] != "None"
+        bound = has_key and div["selected_gesture"] != "None"
+        repeat = bound and not div["hold_mode_var"].get()
+
+        def show(widget, visible):
+            if visible:
+                widget.grid()
+            else:
+                widget.grid_remove()
+
+        show(div["combobox"], has_key)
+        for name in ("slider", "volume_bar", "tips_label", "scale", "hold_mode_checkbox"):
+            show(div[name], bound)
+        show(div["throttle_time_label"], repeat)
+        show(div["throttle_time_entry"], repeat)
+        show(div["interval_error"], repeat and div["invalid_interval"])
+
     def set_new_keyboard_binding(self, div):
 
         # Remove keybind if set to invalid key
@@ -391,39 +402,27 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
                                                    == "None"):
             logger.info(f"Remove keyboard binding {div['selected_key_action']}")
             ConfigManager().remove_temp_keyboard_binding(
-                device="keyboard", gesture=div["selected_gesture"])
+                device="keyboard", key_action=div["selected_key_action"],
+                gesture=div["selected_gesture"])
 
             ConfigManager().apply_keyboard_bindings()
             return
 
         # Set the keybinding
-        thres_value = div["slider"].get() / 100
-        hold_mode = div["hold_mode_var"].get()
-        
-        # Get throttle time from entry, with validation
-        try:
-            throttle_time_ms = float(div["throttle_time_entry"].get())
-            if throttle_time_ms < 1:
-                throttle_time_ms = 1.0
-        except (ValueError, tk.TclError):
-            throttle_time_ms = 200.0  # Default if invalid
-        
         ConfigManager().set_temp_keyboard_binding(
             device="keyboard",
             key_action=div["selected_key_action"],
             gesture=div["selected_gesture"],
-            threshold=thres_value,
+            threshold=div["threshold"],
             trigger_type=DEFAULT_TRIGGER_TYPE,
-            hold_mode=hold_mode,
-            throttle_time_ms=throttle_time_ms)
+            hold_mode=div["hold_mode_var"].get(),
+            throttle_time_ms=div["interval_ms"])
         ConfigManager().apply_keyboard_bindings()
 
     def wait_for_key(self, div_name: str, entry_button, keydown: tk.Event):
         """Wait for user to press any key then set the config
         """
-        if div_name not in self.divs:
-            return
-        if self.waiting_div is None:
+        if self.waiting_div != div_name:
             return
 
         div = self.divs[div_name]
@@ -432,73 +431,44 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             keydown, tk.Event) else keydown
         logger.info(f"Key press: <{div_name}> {keydown_txt}")
 
-        occupied_keys = [
-            div["entry_field"].cget("text") for div in self.divs.values()
-        ]
-
-        # Not valid key
-        if (keydown_txt in occupied_keys) or (
-                keydown_txt not in shape_list.available_keyboard_keys):
-            logger.info(
-                f"Key action <{keydown_txt}> not found in available list")
-            entry_button.configure(image=self.a_button_image)
-            div["selected_key_action"] = "None"
-            div["slider"].grid_remove()
-            div["combobox"].grid_remove()
-            div["volume_bar"].grid_remove()
-            div["tips_label"].grid_remove()
-            div["subtle_label"].grid_remove()
-            div["hold_mode_checkbox"].grid_remove()
-            div["throttle_time_label"].grid_remove()
-            div["throttle_time_entry"].grid_remove()
-            self.set_new_keyboard_binding(div)
-
-        # Valid key
+        pydirectinput_key = shape_list.keyboard_keys.get(keydown_txt)
+        self.cancel_key_capture()
+        if pydirectinput_key is None:
+            self.show_key_status(div, "unsupported")
+        elif any(other is not div and other["selected_key_action"] == pydirectinput_key
+                 for other in self.divs.values()):
+            self.show_key_status(div, "duplicate")
         else:
-            logger.info(f"Found <{keydown_txt}> in available list")
-            # Convert key symbol from tkinter to pydirectinput
-            pydirectinput_key = shape_list.keyboard_keys[keydown_txt]
-
             entry_button.configure(text=pydirectinput_key)
             entry_button.configure(image=self.blank_a_button_image)
 
-            div["combobox"].grid()
             div["selected_key_action"] = pydirectinput_key
-            self.set_new_keyboard_binding(div)
+            self.refresh_controls(div)
             if div["selected_gesture"] != "None":
-                div["slider"].grid()
-                div["combobox"].grid()
-                div["volume_bar"].grid()
-                div["tips_label"].grid()
-                div["subtle_label"].grid()
-                div["hold_mode_checkbox"].grid()
-                # Show throttle inputs only if hold mode is off
-                if not div["hold_mode_var"].get():
-                    div["throttle_time_label"].grid()
-                    div["throttle_time_entry"].grid()
+                self.set_new_keyboard_binding(div)
 
-        if self.wait_for_key_bind_id is not None:
-            self.waiting_button.unbind("<KeyPress>", self.wait_for_key_bind_id)
         self.refresh_scrollbar()
+
+    def cancel_key_capture(self):
+        if self.waiting_div is None:
+            return
+        div = self.divs[self.waiting_div]
+        key = div["selected_key_action"]
+        div["entry_field"].configure(
+            text="" if key == "None" else key,
+            image=self.a_button_image if key == "None" else self.blank_a_button_image)
+        self.show_key_status(div, None)
         self.waiting_div = None
-        self.wait_for_key_bind_id = None
 
     def button_click_callback(self, div_name, entry_button, event):
-        """Start wait_for_key after clicked the button      
-        """
-        # Cancel old waiting funciontion
-        if self.waiting_div is not None:
-            self.wait_for_key(self.waiting_div, self.waiting_button, "cancel")
+        self.cancel_key_capture()
+        self.show_key_status(self.divs[div_name], "waiting")
 
-        # Start waiting for key press
-        self.wait_for_key_bind_id = entry_button.bind(
-            "<KeyPress>", partial(self.wait_for_key, div_name, entry_button))
         entry_button.focus_set()
 
         entry_button.configure(text="")
         entry_button.configure(image=self.a_button_active_image)
         self.waiting_div = div_name
-        self.waiting_button = entry_button
 
     def dropdown_callback(self, div_name: str, target_gesture: str):
 
@@ -510,25 +480,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         div["selected_gesture"] = target_gesture
         div["combobox"].set(self.shared_dropdown.gesture_label(target_gesture))
 
-        if target_gesture != "None":
-            div["slider"].grid()
-            div["volume_bar"].grid()
-            div["tips_label"].grid()
-            div["subtle_label"].grid()
-            div["hold_mode_checkbox"].grid()
-            # Show throttle inputs only if hold mode is off
-            if not div["hold_mode_var"].get():
-                div["throttle_time_label"].grid()
-                div["throttle_time_entry"].grid()
-        else:
-            div["slider"].grid_remove()
-            div["volume_bar"].grid_remove()
-            div["tips_label"].grid_remove()
-            div["subtle_label"].grid_remove()
-            div["hold_mode_checkbox"].grid_remove()
-            div["throttle_time_label"].grid_remove()
-            div["throttle_time_entry"].grid_remove()
-
+        self.refresh_controls(div)
         self.set_new_keyboard_binding(div)
         self.refresh_scrollbar()
 
@@ -549,73 +501,39 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
 
         self.slider_dragging = False
         div = self.divs[div_name]
+        # Only a slider edit should replace the exact threshold stored in the profile.
+        div["threshold"] = div["slider"].get() / 100
         self.set_new_keyboard_binding(div)
 
     def hold_mode_checkbox_callback(self, div_name: str):
         """Toggle throttle time input visibility based on hold mode checkbox"""
         div = self.divs[div_name]
-        hold_mode = div["hold_mode_var"].get()
-        
-        if hold_mode:
-            # Hide throttle time inputs when hold mode is on
-            div["throttle_time_label"].grid_remove()
-            div["throttle_time_entry"].grid_remove()
-        else:
-            # Show throttle time inputs when hold mode is off
-            div["throttle_time_label"].grid()
-            div["throttle_time_entry"].grid()
-        
-        # Save the updated binding
+        self.refresh_controls(div)
         self.set_new_keyboard_binding(div)
         self.refresh_scrollbar()
 
     def throttle_time_entry_callback(self, div_name: str, event):
-        """Validate and save binding when throttle time is changed"""
         div = self.divs[div_name]
-        entry_value = div["throttle_time_entry"].get()
-        
-        # Validate input - allow positive numbers (integers or decimals)
-        is_valid = False
+        entry = div["throttle_time_entry"]
         try:
-            value = float(entry_value)
-            if value > 0:
-                is_valid = True
+            value = float(entry.get())
         except ValueError:
-            pass
-        
-        # Visual feedback: red background for invalid input, white for valid
-        if is_valid or entry_value == "":
-            div["throttle_time_entry"].configure(fg_color="white")
-            if entry_value:  # Only save if there's a value
-                self.set_new_keyboard_binding(div)
-        else:
-            div["throttle_time_entry"].configure(fg_color="#ee9e9d")  # Light red for invalid
+            value = 0
+        div["invalid_interval"] = not math.isfinite(value) or value < 1
+        self.refresh_controls(div)
+        if div["invalid_interval"]:
+            entry.configure(fg_color="#ee9e9d")
+            return
 
-    def throttle_time_entry_focusout_callback(self, div_name: str, event):
-        """Validate and fix value when user leaves the entry field"""
-        div = self.divs[div_name]
-        entry_value = div["throttle_time_entry"].get()
-        
-        # Try to parse the value
-        try:
-            value = float(entry_value)
-            if value < 1:
-                value = 1.0  # Minimum 1ms
-            # Update entry with validated value
-            div["throttle_time_entry"].delete(0, tk.END)
-            div["throttle_time_entry"].insert(0, str(int(value)))
-            div["throttle_time_entry"].configure(fg_color="white")
-            self.set_new_keyboard_binding(div)
-        except ValueError:
-            # Invalid input - restore to default or last valid value
-            div["throttle_time_entry"].delete(0, tk.END)
-            div["throttle_time_entry"].insert(0, "200")
-            div["throttle_time_entry"].configure(fg_color="white")
+        entry.configure(fg_color="white")
+        if value != div["interval_ms"]:
+            div["interval_ms"] = value
             self.set_new_keyboard_binding(div)
 
     def inner_refresh_profile(self):
         """Refresh the page divs to match the new profile
         """
+        self.cancel_key_capture()
         # Remove old divs
         self.next_empty_row = 0
         for div_name, div in self.divs.items():
@@ -632,7 +550,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
     def leave(self):
         super().leave()
         self.indicators.stop()
-        self.wait_for_key(self.waiting_div, self.waiting_button, "cancel")
+        self.cancel_key_capture()
 
     def destroy(self):
         self.indicators.stop()
@@ -652,7 +570,7 @@ class PageKeyboard(SafeDisposableFrame):
 
         # Top label.
         self.top_label = customtkinter.CTkLabel(master=self,
-                                                text="Keyboard binding")
+                                                text="")
         self.top_label.cget("font").configure(size=24)
         self.top_label.grid(row=0,
                             column=0,
@@ -662,23 +580,22 @@ class PageKeyboard(SafeDisposableFrame):
                             columnspan=1)
 
         # Description.
-        des_txt = "Select a facial gesture that you would like to bind to a specific keyboard key. Sensitivity allows you to control the extent to which you need to gesture to trigger the keyboard key press"
         des_label = customtkinter.CTkLabel(master=self,
-                                           text=des_txt,
-                                           wraplength=300,
+                                           text="",
+                                           wraplength=600,
                                            justify=tk.LEFT)  #
         des_label.cget("font").configure(size=14)
-        des_label.grid(row=1, column=0, padx=20, pady=(10, 40), sticky="nw")
+        des_label.grid(row=1, column=0, padx=20, pady=(10, 12), sticky="nw")
 
         # Inner frame
         self.inner_frame = FrameSelectKeyboard(
             self, localization, logger_name="FrameSelectKeyboard")
         self.inner_frame.grid(row=3, column=0, padx=5, pady=5, sticky="nswe")
 
-        # Add binding butotn
+        # Add binding
         self.add_binding_button = customtkinter.CTkButton(
             master=self,
-            text="+ Add binding",
+            text="",
             fg_color="white",
             text_color=BLUE,
             command=self.inner_frame.add_blank_div)
@@ -687,6 +604,14 @@ class PageKeyboard(SafeDisposableFrame):
                                      padx=5,
                                      pady=5,
                                      sticky="nw")
+
+        def refresh():
+            self.top_label.configure(text=localization.text("menu.keyboard"))
+            des_label.configure(text=localization.text("keyboard.description"))
+            self.add_binding_button.configure(text=localization.text("keyboard.add"))
+
+        localization.subscribe(refresh)
+        refresh()
 
     def enter(self):
         super().enter()

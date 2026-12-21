@@ -67,6 +67,16 @@
     "subtle": "Subtle",
     "exaggerated": "Exaggerated"
   },
+  "keyboard": {
+    "description": "Click the field and press a key. Choose a gesture and adjust its threshold. Clear the hold checkbox to repeat the key press.",
+    "add": "+ Add binding",
+    "hold": "Hold key while gesture is active",
+    "interval": "Repeat interval (ms)",
+    "waiting": "Press a key",
+    "duplicate": "Key already assigned",
+    "unsupported": "Unsupported key",
+    "invalid_interval": "Enter at least 1 ms"
+  },
   "mouse": {
     "description": "Choose a facial gesture for each mouse action. Use the slider to set the gesture threshold.",
     "actions": {
