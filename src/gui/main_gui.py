@@ -92,6 +92,7 @@ class MainGui():
             "page_cursor":
                 pages.PageCursor(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_cursor",
                 ),
             "page_gestures":

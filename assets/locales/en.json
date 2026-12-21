@@ -29,5 +29,23 @@
     "paused": "Face control is paused",
     "missing": "Face not detected",
     "offline": "Camera unavailable"
+  },
+  "cursor": {
+    "description": "Move your head to move the cursor. Adjust the speed for each direction below.",
+    "enable": "Control the cursor with head movements",
+    "labels": {
+      "spd_up": "Move up",
+      "spd_down": "Move down",
+      "spd_right": "Move right",
+      "spd_left": "Move left",
+      "pointer_smooth": "Advanced · Cursor smoothing",
+      "shape_smooth": "Advanced · Gesture smoothing",
+      "hold_trigger_ms": "Advanced · Hold delay (ms)"
+    },
+    "hints": {
+      "pointer_smooth": "Smooths cursor movement\nto reduce jitter.",
+      "shape_smooth": "Helps keep a held gesture\nfrom cutting in and out.",
+      "hold_trigger_ms": "How long to hold a gesture\nbefore the action triggers."
+    }
   }
 }

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from functools import partial
+from typing import Callable, Union
 
 import customtkinter
 from PIL import Image
@@ -55,7 +56,7 @@ class Balloon():
         self.float_window.withdraw()
         self.float_window.group(master)
 
-    def register_widget(self, widget, text: str):
+    def register_widget(self, widget, text: Union[str, Callable[[], str]]):
         if text != "":
             widget.bind("<Enter>", partial(self.show_balloon, widget, text))
             widget.bind("<Leave>", partial(self.hide_balloon, widget))
@@ -63,7 +64,7 @@ class Balloon():
     def show_balloon(self, widget, text, event):
 
         if not self._displayed:
-            self.label.configure(text=text)
+            self.label.configure(text=text() if callable(text) else text)
             self._displayed = True
             self.float_window.wm_geometry(
                 f"{BALLOON_SIZE[0]}x{BALLOON_SIZE[1]}+{widget.winfo_rootx()+widget.winfo_width()}+{widget.winfo_rooty()-10}"
