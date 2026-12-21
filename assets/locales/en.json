@@ -47,5 +47,35 @@
       "shape_smooth": "Helps keep a held gesture\nfrom cutting in and out.",
       "hold_trigger_ms": "How long to hold a gesture\nbefore the action triggers."
     }
+  },
+  "gestures": {
+    "names": {
+      "None": "None",
+      "Open mouth": "Open mouth",
+      "Mouth left": "Mouth left",
+      "Mouth right": "Mouth right",
+      "Roll lower mouth": "Roll lower mouth",
+      "Raise left eyebrow": "Raise left eyebrow",
+      "Lower left eyebrow": "Lower left eyebrow",
+      "Raise right eyebrow": "Raise right eyebrow",
+      "Lower right eyebrow": "Lower right eyebrow",
+      "Eye blink left": "Eye blink left",
+      "Eye blink right": "Eye blink right"
+    },
+    "threshold": "Gesture threshold",
+    "hint": "How pronounced your gesture\nmust be to trigger the action.",
+    "subtle": "Subtle",
+    "exaggerated": "Exaggerated"
+  },
+  "mouse": {
+    "description": "Choose a facial gesture for each mouse action. Use the slider to set the gesture threshold.",
+    "actions": {
+      "left": "Mouse left click",
+      "right": "Mouse right click",
+      "middle": "Mouse middle click",
+      "pause": "Mouse pause / unpause",
+      "reset": "Reset cursor to center",
+      "cycle": "Switch focus between monitors"
+    }
   }
 }

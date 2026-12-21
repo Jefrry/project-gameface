@@ -25,6 +25,7 @@ import src.shape_list as shape_list
 from src.config_manager import ConfigManager
 from src.detectors import FaceMesh
 from src.gesture_indicators import GestureIndicators
+from src.localization import Localization
 from src.gui.balloon import Balloon
 from src.gui.dropdown import Dropdown
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame, SafeDisposableScrollableFrame
@@ -50,6 +51,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
     def __init__(
         self,
         master,
+        localization: Localization,
         **kwargs,
     ):
         super().__init__(master, **kwargs)
@@ -66,7 +68,8 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             self,
             dropdown_items=shape_list.available_gestures,
             width=DIV_WIDTH,
-            callback=self.dropdown_callback)
+            callback=self.dropdown_callback,
+            localization=localization)
 
         self.help_icon = customtkinter.CTkImage(
             Image.open(resource_path("assets/images/help.png")).resize(HELP_ICON_SIZE),
@@ -97,6 +100,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         # Divs
         self.divs = {}
         self.load_initial_keybinds()
+        localization.subscribe(lambda: self.shared_dropdown.refresh_labels(self.divs.values()))
 
     def load_initial_keybinds(self):
         """Load default from config and set the UI
@@ -119,7 +123,6 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
             # Show elements related to gesture
             div["selected_gesture"] = gesture_name
             div["entry_field"].configure(image=self.blank_a_button_image)
-            div["combobox"].set(gesture_name)
             div["slider"].set(int(bind_info[2] * 100))
             div["hold_mode_var"].set(hold_mode)
             div["throttle_time_entry"].delete(0, tk.END)
@@ -238,7 +241,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
 
         # Combobox
         drop = customtkinter.CTkOptionMenu(master=self,
-                                           values=[gesture_name],
+                                           values=[self.shared_dropdown.gesture_label(gesture_name)],
                                            width=DIV_WIDTH,
                                            dynamic_resizing=False,
                                            state="disabled")
@@ -505,7 +508,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
         if div["selected_gesture"] != target_gesture:
             self.shared_dropdown.enable_item(div["selected_gesture"])
         div["selected_gesture"] = target_gesture
-        div["combobox"].set(target_gesture)
+        div["combobox"].set(self.shared_dropdown.gesture_label(target_gesture))
 
         if target_gesture != "None":
             div["slider"].grid()
@@ -638,7 +641,7 @@ class FrameSelectKeyboard(SafeDisposableScrollableFrame):
 
 class PageKeyboard(SafeDisposableFrame):
 
-    def __init__(self, master, **kwargs):
+    def __init__(self, master, localization: Localization, **kwargs):
         super().__init__(master, **kwargs)
 
         self.grid_rowconfigure(3, weight=1)
@@ -669,7 +672,7 @@ class PageKeyboard(SafeDisposableFrame):
 
         # Inner frame
         self.inner_frame = FrameSelectKeyboard(
-            self, logger_name="FrameSelectKeyboard")
+            self, localization, logger_name="FrameSelectKeyboard")
         self.inner_frame.grid(row=3, column=0, padx=5, pady=5, sticky="nswe")
 
         # Add binding butotn

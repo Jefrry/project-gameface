@@ -98,11 +98,13 @@ class MainGui():
             "page_gestures":
                 pages.PageSelectGestures(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_gestures",
                 ),
             "page_keyboard":
                 pages.PageKeyboard(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_keyboard",
                 ),
             "page_about":
