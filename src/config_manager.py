@@ -13,22 +13,17 @@
 # limitations under the License.
 
 import copy
-import json
 import logging
-import shutil
 import time
 import tkinter as tk
 from pathlib import Path
 
+from src.profile_storage import CURSOR, KEYBOARD_BINDINGS, MOUSE_BINDINGS, ProfileStorage
 from src.singleton_meta import Singleton
 from src.utils.paths import resource_path
 
 
 VERSION = "0.6.1"
-
-DEFAULT_JSON = Path(resource_path("configs/default.json"))
-SETTINGS_JSON = DEFAULT_JSON.with_name("settings.json")
-BACKUP_PROFILE = Path(resource_path("configs/default"))
 
 logger = logging.getLogger("ConfigManager")
 
@@ -46,59 +41,30 @@ class ConfigManager(metaclass=Singleton):
         self.after_profile_change = None
 
         # Load config
-        self.curr_profile_path = None
         self.curr_profile_name = tk.StringVar()
         self.is_started = False
 
+        self.storage = ProfileStorage(Path(resource_path("configs/default")))
+        self.settings = self.storage.open_settings()
         self.profiles = self.list_profile()
-        self.settings = self._read_settings()
-
-    @staticmethod
-    def _read_settings():
-        # Older installations only have default.json.
-        for path in (SETTINGS_JSON, DEFAULT_JSON):
-            if path.is_file():
-                try:
-                    with path.open(encoding="utf-8") as file:
-                        settings = json.load(file)
-                    if isinstance(settings, dict):
-                        return settings
-                except (OSError, ValueError):
-                    logger.exception("Could not read %s", path)
-        return {}
 
     def update_settings(self, **changes):
         settings = {**self.settings, **changes}
-        temporary = SETTINGS_JSON.with_suffix(".tmp")
-        with temporary.open("w", encoding="utf-8") as file:
-            json.dump(settings, file)
-        temporary.replace(SETTINGS_JSON)
+        self.storage.write_settings(settings)
         self.settings = settings
 
     def start(self):
         if not self.is_started:
             logger.info("Start ConfigManager singleton")
-            try:
-                self.load_profile(self.settings["default"])
-            except Exception as e:
-                logging.error(e)
-                logging.error(
-                    "Failed to load default profile, using first profile instead."
-                )
-                self.load_profile(self.list_profile()[0])
+            self.load_profile(self.settings["default"])
             self.is_started = True
 
     def list_profile(self) -> list:
-        profile_dirs = []
-        for dir in DEFAULT_JSON.parent.glob("*"):
-            if dir.is_dir():
-                profile_dirs.append(dir.name)
-        logger.info(profile_dirs)
-        return profile_dirs
+        return self.storage.list_profiles()
 
     def remove_profile(self, profile_name):
         logger.info(f"Remove profile {profile_name}")
-        shutil.rmtree(Path(DEFAULT_JSON.parent, profile_name))
+        self.storage.remove_profile(profile_name)
         self.profiles.remove(profile_name)
         logger.info(f"Current profiles: {self.profiles}")
 
@@ -106,57 +72,24 @@ class ConfigManager(metaclass=Singleton):
         # Random name base on local timestamp
         new_profile_name = "profile_z" + str(hex(int(time.time() * 1000)))[2:]
         logger.info(f"Add profile {new_profile_name}")
-        shutil.copytree(BACKUP_PROFILE,
-                        Path(DEFAULT_JSON.parent, new_profile_name))
+        self.storage.create_profile(new_profile_name)
         self.profiles.append(new_profile_name)
         logger.info(f"Current profiles: {self.profiles}")
 
     def rename_profile(self, old_profile_name, new_profile_name) -> bool:
         logger.info(f"Rename profile {old_profile_name} to {new_profile_name}")
-        source = DEFAULT_JSON.parent / old_profile_name
-        target = DEFAULT_JSON.parent / new_profile_name
-        # shutil.move would nest the profile inside an existing directory.
-        if target != source and target.exists():
-            raise FileExistsError(target)
-        source.rename(target)
+        self.storage.rename_profile(old_profile_name, new_profile_name)
         self.profiles.remove(old_profile_name)
         self.profiles.append(new_profile_name)
 
         if self.curr_profile_name.get() == old_profile_name:
-            self.curr_profile_path = target
             self.curr_profile_name.set(new_profile_name)
             return self._remember_profile(new_profile_name)
         return True
 
-
-
-    def load_profile(self, profile_name: str) -> list[bool, Path]:
-        profile_path = Path(DEFAULT_JSON.parent, profile_name)
-        logger.info(f"Loading profile: {profile_path}")
-
-        cursor_config_file = Path(profile_path, "cursor.json")
-        mouse_bindings_file = Path(profile_path, "mouse_bindings.json")
-        keyboard_bindings_file = Path(profile_path, "keyboard_bindings.json")
-
-        if (not cursor_config_file.is_file()) or (
-                not mouse_bindings_file.is_file()) or (
-                    not keyboard_bindings_file.is_file()):
-            logger.critical(
-                f"{profile_path.as_posix()} Invalid configuration files or missing files, exit program..."
-            )
-            raise FileNotFoundError
-
-        # Load cursor config
-        with open(cursor_config_file) as f:
-            config = json.load(f)
-
-        # Load mouse bindings
-        with open(mouse_bindings_file) as f:
-            mouse_bindings = json.load(f)
-
-        # Load keyboard bindings
-        with open(keyboard_bindings_file) as f:
-            keyboard_bindings = json.load(f)
+    def load_profile(self, profile_name: str):
+        logger.info("Loading profile: %s", profile_name)
+        config, mouse_bindings, keyboard_bindings = self.storage.read_profile(profile_name)
 
         previous_config = self.config
         if self.before_profile_change:
@@ -168,7 +101,6 @@ class ConfigManager(metaclass=Singleton):
         self.temp_mouse_bindings = copy.deepcopy(self.mouse_bindings)
         self.temp_keyboard_bindings = copy.deepcopy(self.keyboard_bindings)
 
-        self.curr_profile_path = profile_path
         if self.after_profile_change:
             self.after_profile_change(previous_config)
         self.curr_profile_name.set(profile_name)
@@ -195,10 +127,8 @@ class ConfigManager(metaclass=Singleton):
         self.unsave_configs = True
 
     def write_config_file(self):
-        cursor_config_file = Path(self.curr_profile_path, "cursor.json")
-        logger.info(f"Writing config file {cursor_config_file}")
-        with open(cursor_config_file, 'w') as f:
-            json.dump(self.config, f, indent=4, separators=(', ', ': '))
+        self.storage.write_profile_file(
+            self.curr_profile_name.get(), CURSOR, self.config)
 
     def apply_config(self):
         logger.info("Applying config")
@@ -242,13 +172,8 @@ class ConfigManager(metaclass=Singleton):
         self.unsave_mouse_bindings = False
 
     def write_mouse_bindings_file(self):
-        mouse_bindings_file = Path(self.curr_profile_path,
-                                   "mouse_bindings.json")
-        logger.info(f"Writing keybinds file {mouse_bindings_file}")
-
-        with open(mouse_bindings_file, 'w') as f:
-            out_json = dict(sorted(self.mouse_bindings.items()))
-            json.dump(out_json, f, indent=4, separators=(', ', ': '))
+        self.storage.write_profile_file(
+            self.curr_profile_name.get(), MOUSE_BINDINGS, self.mouse_bindings)
 
     # ------------------------------ KEYBOARD BINDINGS CONFIG ----------------------------- #
 
@@ -304,13 +229,8 @@ class ConfigManager(metaclass=Singleton):
         self.unsave_keyboard_bindings = False
 
     def write_keyboard_bindings_file(self):
-        keyboard_bindings_file = Path(self.curr_profile_path,
-                                      "keyboard_bindings.json")
-        logger.info(f"Writing keyboard bindings file {keyboard_bindings_file}")
-
-        with open(keyboard_bindings_file, 'w') as f:
-            out_json = dict(sorted(self.keyboard_bindings.items()))
-            json.dump(out_json, f, indent=4, separators=(', ', ': '))
+        self.storage.write_profile_file(
+            self.curr_profile_name.get(), KEYBOARD_BINDINGS, self.keyboard_bindings)
 
     # ---------------------------------------------------------------------------- #
     def apply_all(self):

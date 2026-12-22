@@ -8,3 +8,4 @@ pywin32==306
 mediapipe==0.10.31
 numpy==1.26.4
 pyinstaller==6.18.0
+platformdirs==3.8.1

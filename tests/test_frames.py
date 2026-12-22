@@ -9,6 +9,7 @@ import numpy as np
 
 from src.camera_manager import CameraManager, Frame, ThreadCameras
 from src.config_manager import ConfigManager
+from src.profile_storage import ProfileStorage
 from src.pipeline import Pipeline
 from src.gui.frames.frame_cam_preview import FrameCamPreview
 from src.detectors import FaceMesh
@@ -210,14 +211,17 @@ class CommandTest(unittest.TestCase):
         self.ConfigManager.return_value = self.config = profiles
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        path = Path(directory.name)
+        template = Path(__file__).resolve().parents[1] / "configs/default"
+        profiles.storage = ProfileStorage(template, Path(directory.name))
+        profiles.storage.create_profile("new")
+        path = profiles.storage.profile_path("new")
         (path / "keyboard_bindings.json").write_text(json.dumps(profiles.keyboard_bindings))
         (path / "mouse_bindings.json").write_text(json.dumps(profiles.mouse_bindings))
 
         def load(enabled):
             config = dict(profiles.config, use_transformation_matrix=enabled)
             (path / "cursor.json").write_text(json.dumps(config))
-            profiles.load_profile(str(path))
+            profiles.load_profile("new")
 
         old = profiles.config
         step = self.make_step()

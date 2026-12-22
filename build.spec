@@ -47,10 +47,10 @@ app = Analysis(
         *mp_datas,
 
         ('assets', 'assets'),
-        # Never ship the developer's local language preference.
-        ('configs/default.json', 'configs'),
-        *((str(path), 'configs/' + path.name)
-          for path in (Path(SPECPATH) / 'configs').iterdir() if path.is_dir()),
+        # Only the factory profile belongs in the release.
+        ('configs/default/cursor.json', 'configs/default'),
+        ('configs/default/mouse_bindings.json', 'configs/default'),
+        ('configs/default/keyboard_bindings.json', 'configs/default'),
 
         # CustomTkinter
         (ctk_root.as_posix(), 'customtkinter'),
