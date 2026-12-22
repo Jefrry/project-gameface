@@ -15,6 +15,7 @@
 """Per-user profile data shared by source and packaged Gameface."""
 
 from contextlib import contextmanager, suppress
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 import json
 import os
@@ -23,6 +24,7 @@ import shutil
 from tempfile import NamedTemporaryFile
 from threading import RLock
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 from platformdirs import user_data_path
 
@@ -31,6 +33,8 @@ CURSOR = "cursor.json"
 MOUSE_BINDINGS = "mouse_bindings.json"
 KEYBOARD_BINDINGS = "keyboard_bindings.json"
 PROFILE_FILES = (CURSOR, MOUSE_BINDINGS, KEYBOARD_BINDINGS)
+BACKUP_NAME = "gameface-%Y%m%dT%H%M%S.%fZ.zip"
+BACKUP_LIMIT = 5
 
 
 def read_object(path: Path) -> dict:
@@ -39,6 +43,10 @@ def read_object(path: Path) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"Expected a JSON object in {path}")
     return data
+
+
+class BackupError(OSError):
+    """The protected operation could not start."""
 
 
 class StorageConflict(OSError):
@@ -82,6 +90,7 @@ class ProfileStorage:
         self.root = root if root is not None else user_data_path("ProjectGameface", appauthor=False)
         self.profiles = self.root / "profiles_by_id"
         self.settings = self.root / "settings.json"
+        self.backups = self.root / "backups"
 
         self._lock_path = self.root / ".profiles.lock"
         self._mutex = RLock()
@@ -108,6 +117,64 @@ class ProfileStorage:
                     yield
                 finally:
                     self._lock_file = None
+
+    @contextmanager
+    def backed_up_operation(self):
+        """Publish a snapshot before yielding, keeping the lock through the change."""
+        with self.write_operation():
+            try:
+                backup = self._create_backup()
+            except (OSError, ValueError, OverflowError) as error:
+                raise BackupError(None, str(error), str(self.backups)) from error
+            yield backup
+
+    def _previous_backups(self) -> list[tuple[datetime, Path]]:
+        previous = []
+        for path in self.backups.glob("gameface-*.zip"):
+            if path.is_file() and not path.is_symlink():
+                with suppress(ValueError):
+                    stamp = datetime.strptime(path.name, BACKUP_NAME)
+                    if stamp.strftime(BACKUP_NAME) == path.name:
+                        previous.append((stamp, path))
+        return sorted(previous)
+
+    def _backup_files(self):
+        yield self.settings
+        for directory in self.profiles.iterdir():
+            if directory.is_symlink():
+                raise ValueError(f"Unexpected profile link: {directory}")
+            if directory.is_dir():
+                for filename in ("profile.json", *PROFILE_FILES):
+                    yield directory / filename
+
+    def _create_backup(self) -> Path:
+        self.backups.mkdir(exist_ok=True)
+        previous = self._previous_backups()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if previous:
+            # Keep names unique and ordered even if the clock moves backwards.
+            last, _ = previous[-1]
+            now = max(now, last + timedelta(microseconds=1))
+        target = self.backups / now.strftime(BACKUP_NAME)
+        temporary = NamedTemporaryFile(dir=self.backups, suffix=".tmp", delete=False)
+        pending = Path(temporary.name)
+        try:
+            with temporary, ZipFile(temporary, "w") as archive:
+                for source in self._backup_files():
+                    if source.is_symlink() or not source.is_file():
+                        raise ValueError(f"Expected a regular file: {source}")
+                    archive.writestr(source.relative_to(self.root).as_posix(), source.read_bytes())
+            pending.rename(target)
+            # Retire old copies only after publication. Undo publication on failure.
+            pending = target
+            for _, expired in previous[:1 - BACKUP_LIMIT]:
+                expired.unlink()
+        except Exception:
+            with suppress(OSError):
+                pending.unlink()
+            raise
+
+        return target
 
     def _set_revision(self, revision: bytes):
         self._lock_file.seek(1)

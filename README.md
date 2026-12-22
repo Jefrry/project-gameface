@@ -61,6 +61,13 @@ gesture_name: [device_name, action_name, threshold, trigger_type]
 | threshold    | Trigger threshold from 0.0 to 1.0.                                                        |
 | trigger_type | "single" for a single trigger, "hold" for ongoing action.                                 |
 
+#### Restore a profile backup
+
+1. Open your ProjectGameface user data folder (usually `%LOCALAPPDATA%\ProjectGameface` in File Explorer). The `backups` folder holds the five latest ZIP archives, dated in UTC.
+2. Close all Gameface instances. Copy the entire user data folder somewhere safe.
+3. Extract one archive into an empty folder. Move the current `settings.json` and `profiles_by_id` out of the user data folder. Copy both items from the same extracted backup into their place. Keep `backups` intact.
+4. Restart Gameface and check the language, active profile, cursor settings and gesture bindings.
+
 ### Build
 ```
 pyinstaller build.spec

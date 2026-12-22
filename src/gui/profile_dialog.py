@@ -2,7 +2,7 @@ import logging
 from tkinter import simpledialog, ttk
 
 from src.config_manager import ConfigManager, SaveCancelled
-from src.profile_storage import StorageConflict
+from src.profile_storage import BackupError, StorageConflict
 from src.localization import Localization
 
 
@@ -40,7 +40,7 @@ class ProfileDialog(_ProfilePrompt):
 
 class StorageDialog(_ProfilePrompt):
     def __init__(self, parent, localization, error, root):
-        key = "write_error"
+        key = "backup_error" if isinstance(error, BackupError) else "write_error"
         if isinstance(error, StorageConflict):
             key = "busy" if error.busy else "conflict"
         action = None if key == "conflict" else "storage.retry"
