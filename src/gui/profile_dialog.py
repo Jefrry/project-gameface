@@ -2,7 +2,7 @@ import logging
 from tkinter import simpledialog, ttk
 
 from src.config_manager import ConfigManager, SaveCancelled
-from src.profile_storage import BackupError, StorageConflict
+from src.profile_storage import BackupError, MigrationError, NewerSchemaError, StorageConflict
 from src.localization import Localization
 
 
@@ -43,7 +43,11 @@ class StorageDialog(_ProfilePrompt):
         key = "backup_error" if isinstance(error, BackupError) else "write_error"
         if isinstance(error, StorageConflict):
             key = "busy" if error.busy else "conflict"
-        action = None if key == "conflict" else "storage.retry"
+        elif isinstance(error, NewerSchemaError):
+            key = "newer_schema"
+        elif isinstance(error, MigrationError):
+            key = "migration_error"
+        action = None if key in ("conflict", "newer_schema") else "storage.retry"
         message = localization.text(f"storage.{key}").format(
             path=error.filename2 or error.filename or root,
             reason=error.strerror or str(error))

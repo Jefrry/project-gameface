@@ -35,6 +35,7 @@ KEYBOARD_BINDINGS = "keyboard_bindings.json"
 PROFILE_FILES = (CURSOR, MOUSE_BINDINGS, KEYBOARD_BINDINGS)
 BACKUP_NAME = "gameface-%Y%m%dT%H%M%S.%fZ.zip"
 BACKUP_LIMIT = 5
+SCHEMA_VERSION = 2
 
 
 def read_object(path: Path) -> dict:
@@ -47,6 +48,20 @@ def read_object(path: Path) -> dict:
 
 class BackupError(OSError):
     """The protected operation could not start."""
+
+
+class SchemaError(OSError):
+    def __init__(self, path: Path, settings: dict, reason: str):
+        super().__init__(None, reason, str(path))
+        self.language = settings.get("language")
+
+
+class NewerSchemaError(SchemaError):
+    """Only a newer Gameface can open these profiles."""
+
+
+class MigrationError(SchemaError):
+    """A schema transition failed before its version was published."""
 
 
 class StorageConflict(OSError):
@@ -105,6 +120,10 @@ class ProfileStorage:
                 yield
                 return
             self.root.mkdir(parents=True, exist_ok=True)
+            # A restored store may lack the lock file. Reject newer data without
+            # creating one. Startup checks the version again under the lock.
+            if not self._lock_path.exists() and self.settings.is_file():
+                self._schema_version(read_object(self.settings))
             with _locked_file(self._lock_path) as file:
                 # Byte zero is reserved for the Windows range lock.
                 file.seek(1)
@@ -119,11 +138,11 @@ class ProfileStorage:
                     self._lock_file = None
 
     @contextmanager
-    def backed_up_operation(self):
+    def backed_up_operation(self, *, named_profiles=False):
         """Publish a snapshot before yielding, keeping the lock through the change."""
         with self.write_operation():
             try:
-                backup = self._create_backup()
+                backup = self._create_backup(named_profiles)
             except (OSError, ValueError, OverflowError) as error:
                 raise BackupError(None, str(error), str(self.backups)) from error
             yield backup
@@ -138,16 +157,18 @@ class ProfileStorage:
                         previous.append((stamp, path))
         return sorted(previous)
 
-    def _backup_files(self):
+    def _backup_files(self, named_profiles):
         yield self.settings
-        for directory in self.profiles.iterdir():
+        profiles = self.root / "profiles" if named_profiles else self.profiles
+        files = PROFILE_FILES if named_profiles else ("profile.json", *PROFILE_FILES)
+        for directory in profiles.iterdir():
             if directory.is_symlink():
                 raise ValueError(f"Unexpected profile link: {directory}")
             if directory.is_dir():
-                for filename in ("profile.json", *PROFILE_FILES):
+                for filename in files:
                     yield directory / filename
 
-    def _create_backup(self) -> Path:
+    def _create_backup(self, named_profiles) -> Path:
         self.backups.mkdir(exist_ok=True)
         previous = self._previous_backups()
         now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -160,7 +181,7 @@ class ProfileStorage:
         pending = Path(temporary.name)
         try:
             with temporary, ZipFile(temporary, "w") as archive:
-                for source in self._backup_files():
+                for source in self._backup_files(named_profiles):
                     if source.is_symlink() or not source.is_file():
                         raise ValueError(f"Expected a regular file: {source}")
                     archive.writestr(source.relative_to(self.root).as_posix(), source.read_bytes())
@@ -182,45 +203,87 @@ class ProfileStorage:
         self._lock_file.flush()
         self._revision = revision
 
+    def _schema_version(self, settings: dict) -> int:
+        # Before versioning, profiles were keyed by name (0), then UUID (1).
+        version = settings.get("schema_version", 1 if "active_profile_id" in settings else 0)
+        if type(version) is not int or version < 0:
+            raise MigrationError(self.settings, settings, "Invalid schema_version")
+        if version > SCHEMA_VERSION:
+            raise NewerSchemaError(self.settings, settings, "Unsupported profile schema")
+        return version
+
     @_locked_operation
     def open_settings(self) -> dict:
         # Missing or unreadable settings in a populated store are not a first run.
         if not any(p != self._lock_path for p in self.root.iterdir()):
             try:
-                self.write_settings({"active_profile_id": self.create_profile("default")})
+                self.write_settings({"schema_version": SCHEMA_VERSION,
+                                     "active_profile_id": self.create_profile("default")})
             except Exception:
                 if self.profiles.exists():
                     shutil.rmtree(self.profiles)
                 raise
         settings = read_object(self.settings)
-        if "schema_version" in settings:
-            raise ValueError(f"Unsupported profile schema in {self.settings}")
-        if "active_profile_id" not in settings and isinstance(settings.get("default"), str):
-            settings = self._upgrade_named_profiles(settings)
+        version = self._schema_version(settings)
+        while version < SCHEMA_VERSION:
+            settings = self._migrate_step(settings, version)
+            version = settings["schema_version"]
         active = settings.get("active_profile_id")
         if not isinstance(active, str) or not self.profile_path(active).is_dir():
             raise ValueError(f"Missing active profile in {self.settings}")
         return settings
 
+    def _migrate_step(self, settings: dict, version: int) -> dict:
+        try:
+            with self.backed_up_operation(named_profiles=version == 0):
+                if version == 0:
+                    return self._upgrade_named_profiles(settings)
+                if version == 1:
+                    self._complete_cursor_settings(settings)
+                    upgraded = dict(settings, schema_version=2)
+                    self.write_settings(upgraded)
+                    return upgraded
+                raise ValueError(f"No migration from schema {version}")
+        except BackupError as error:
+            error.language = settings.get("language")
+            raise
+        except (OSError, ValueError, KeyError) as cause:
+            raise MigrationError(self.root, settings, str(cause)) from cause
+
+    def _complete_cursor_settings(self, settings: dict):
+        defaults = read_object(self.template / CURSOR)
+        profiles = self.list_profiles()
+        if settings.get("active_profile_id") not in profiles.values():
+            raise ValueError(f"Missing active profile in {self.settings}")
+        for profile_id in profiles.values():
+            cursor, mouse, keyboard = self.read_profile(profile_id)
+            # Bindings are user-owned sets, including when deliberately empty.
+            updated = {**defaults, **cursor}
+            if updated != cursor:
+                self.write_profile_file(profile_id, CURSOR, updated)
+            if self.read_profile(profile_id) != (updated, mouse, keyboard):
+                raise ValueError(f"Profile verification failed: {profile_id}")
+
     def _upgrade_named_profiles(self, settings: dict) -> dict:
         # Keep the original directories intact until and after publishing the UUID selection.
         legacy = self.root / "profiles"
         sources = [p for p in legacy.iterdir() if p.is_dir() and not p.is_symlink()]
-        active = settings["default"]
-        if active not in {p.name for p in sources}:
+        active = settings.get("default")
+        if not isinstance(active, str) or active not in {p.name for p in sources}:
             raise ValueError(f"Missing active profile in {self.settings}")
         upgraded = settings.copy()
         del upgraded["default"]
         self.profiles.mkdir()
         try:
-            shutil.copyfile(self.settings, self.root / "settings.before-uuid.json")
             for source in sources:
                 profile_id = self._copy_profile(source, source.name)
+                if self.read_profile(profile_id) != tuple(read_object(source / f) for f in PROFILE_FILES):
+                    raise ValueError(f"Profile verification failed: {profile_id}")
                 if source.name == active:
                     upgraded["active_profile_id"] = profile_id
             if self.list_profiles()[active] != upgraded["active_profile_id"]:
                 raise ValueError("Active profile identity changed during upgrade")
-            self.read_profile(upgraded["active_profile_id"])
+            upgraded["schema_version"] = 1
             self.write_settings(upgraded)
         except Exception:
             shutil.rmtree(self.profiles)

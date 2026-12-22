@@ -74,7 +74,8 @@ if __name__ == "__main__":
             break
         except OSError as error:
             logging.exception("Could not open profile storage")
-            if not StorageDialog(tk_root, Localization(), error, str(error)).result:
+            localization = Localization(language=getattr(error, "language", None))
+            if not StorageDialog(tk_root, localization, error, str(error)).result:
                 tk_root.destroy()
                 sys.exit(1)
     TaskKiller().start()

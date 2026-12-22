@@ -7,6 +7,8 @@
   },
   "storage": {
     "retry": "Retry",
+    "newer_schema": "These profiles use a newer data format. Open them with a newer version of Gameface. No data was changed.\n\n{path}",
+    "migration_error": "Gameface stopped updating your profiles. Check available space and permissions before retrying. If needed, restore the settings and profiles together from a backup manually.\n\n{path}",
     "busy": "Another instance of Gameface is updating the profiles. Wait for it to finish and try again.\n\n{path}",
     "conflict": "Another instance of Gameface changed the profiles. Your changes were not saved. Restart Gameface to load the latest data.\n\n{path}",
     "backup_error": "Could not complete the backup. Profiles and settings are unchanged.\n\n{path}\n\n{reason}\n\nCheck free space and permissions, then try again.",
