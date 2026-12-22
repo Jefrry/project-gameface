@@ -28,6 +28,10 @@
     "selection_failed": "Could not save “{name}” as the active profile. The previous selection was kept."
   },
   "profiles": {
+    "damaged": "The active profile could not be loaded. Its files are unchanged. Choose another profile or create a new one with factory settings.",
+    "no_usable": "The active profile could not be loaded. Its files are unchanged. No other profiles are available. Create a new profile with factory settings to continue.",
+    "use_selected": "Use selected profile",
+    "create_factory": "Create profile with factory settings",
     "manage": "Manage Profiles",
     "add": "Add Profile",
     "title": "User profiles",

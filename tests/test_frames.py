@@ -201,8 +201,8 @@ class CommandTest(unittest.TestCase):
         self.keys.init_states()
 
     def test_profile_switch_releases_identical_bindings_and_rearms(self):
-        self.config.mouse_bindings = {"browInnerUp": ["mouse", "left", .5, "single"]}
-        self.config.keyboard_bindings = {"cheekPuff": ["keyboard", "w", .5, "single"]}
+        self.config.mouse_bindings = {"Mouth left": ["mouse", "left", .5, "single"]}
+        self.config.keyboard_bindings = {"Open mouth": ["keyboard", "w", .5, "hold", True, 200]}
         profiles = object.__new__(ConfigManager)
         profiles.curr_profile_name = Mock()
         profiles.config = dict(self.config.config, use_transformation_matrix=False)
@@ -220,7 +220,8 @@ class CommandTest(unittest.TestCase):
         (path / "mouse_bindings.json").write_text(json.dumps(profiles.mouse_bindings))
 
         def load(enabled):
-            config = dict(profiles.config, use_transformation_matrix=enabled)
+            config = dict(json.loads((template / "cursor.json").read_text()),
+                          use_transformation_matrix=enabled)
             (path / "cursor.json").write_text(json.dumps(config))
             profiles.load_profile("new")
 

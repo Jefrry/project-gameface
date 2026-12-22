@@ -28,6 +28,10 @@ VERSION = "0.6.1"
 logger = logging.getLogger("ConfigManager")
 
 
+class DamagedProfile(ValueError):
+    """Startup needs an explicit choice before input can be enabled."""
+
+
 class SaveCancelled(OSError):
     """The interface already explained the error and the user declined retry."""
 
@@ -74,15 +78,35 @@ class ConfigManager(metaclass=Singleton):
         self._save(self.storage.write_settings, settings)
         self.settings = settings
 
-    def start(self):
+    def start(self, *, replacement=None):
         if not self.is_started:
             logger.info("Start ConfigManager singleton")
-            self._load_saved_profile()
+            if replacement is None:
+                self._load_saved_profile()
+            else:
+                self.load_profile(replacement, remember=True)
             self.is_started = True
 
     def _load_saved_profile(self):
-        active = self.settings["active_profile_id"]
-        self.load_profile(next(name for name, uid in self.profile_ids.items() if uid == active))
+        active = self.settings.get("active_profile_id")
+        name = next((name for name, uid in self.profile_ids.items() if uid == active), None)
+        if name is None:
+            raise DamagedProfile()
+        try:
+            self.load_profile(name)
+        except ValueError as error:
+            raise DamagedProfile(name) from error
+
+    def recovery_profiles(self):
+        for name in self.list_profile():
+            uid = self.profile_ids[name]
+            if uid == self.settings.get("active_profile_id"):
+                continue
+            try:
+                self.storage.read_current_profile(uid)
+            except ValueError:
+                continue
+            yield name
 
     def list_profile(self) -> list:
         return sorted(self.profile_ids)
@@ -112,6 +136,7 @@ class ConfigManager(metaclass=Singleton):
         new_profile_name = "profile_z" + str(hex(int(time.time() * 1000)))[2:]
         logger.info(f"Add profile {new_profile_name}")
         self.profile_ids[new_profile_name] = self._save(self.storage.create_profile, new_profile_name)
+        return new_profile_name
 
     def rename_profile(self, old_profile_name: str, new_profile_name: str):
         profile_id = self.profile_ids[old_profile_name]
@@ -124,7 +149,7 @@ class ConfigManager(metaclass=Singleton):
     def load_profile(self, profile_name: str, *, remember=False):
         logger.info("Loading profile: %s", profile_name)
         profile_id = self.profile_ids[profile_name]
-        config, mouse_bindings, keyboard_bindings = self.storage.read_profile(profile_id)
+        config, mouse_bindings, keyboard_bindings = self.storage.read_current_profile(profile_id)
 
         if remember:
             self.update_settings(active_profile_id=profile_id)

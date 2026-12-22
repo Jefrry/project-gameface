@@ -124,13 +124,16 @@ def _normalize_bindings(bindings, device):
                 raise ValueError(gesture)
 
 
-def _normalized_profile(directory, defaults):
+def _normalized_profile(directory, defaults, *, legacy=True):
     data = {}
     for filename in PROFILE_FILES:
         try:
             values = read_object(directory / filename)
             if filename == CURSOR:
-                values = {**defaults, **values}
+                if legacy:
+                    values = {**defaults, **values}
+                elif not defaults.keys() <= values.keys():
+                    raise ValueError("Incomplete cursor settings")
                 _validate_cursor(values, defaults)
             else:
                 _normalize_bindings(values, "mouse" if filename == MOUSE_BINDINGS else "keyboard")
@@ -322,9 +325,8 @@ class ProfileStorage:
         while version < SCHEMA_VERSION:
             settings = self._migrate_step(settings, version)
             version = settings["schema_version"]
-        active = settings.get("active_profile_id")
-        if not isinstance(active, str) or not self.profile_path(active).is_dir():
-            raise ValueError(f"Missing active profile in {self.settings}")
+        # Resolve the selected UUID against the catalog at startup. Its
+        # directory or metadata may be missing even in a current store.
         return settings
 
     def _migrate_step(self, settings: dict, version: int) -> dict:
@@ -346,7 +348,7 @@ class ProfileStorage:
 
     def _complete_cursor_settings(self, settings: dict):
         defaults = read_object(self.template / CURSOR)
-        profiles = self.list_profiles()
+        profiles = self.list_profiles(strict=True)
         if settings.get("active_profile_id") not in profiles.values():
             raise ValueError(f"Missing active profile in {self.settings}")
         for profile_id in profiles.values():
@@ -375,7 +377,7 @@ class ProfileStorage:
                     raise ValueError(f"Profile verification failed: {profile_id}")
                 if source.name == active:
                     upgraded["active_profile_id"] = profile_id
-            if self.list_profiles()[active] != upgraded["active_profile_id"]:
+            if self.list_profiles(strict=True)[active] != upgraded["active_profile_id"]:
                 raise ValueError("Active profile identity changed during upgrade")
             upgraded["schema_version"] = 1
             self.write_settings(upgraded)
@@ -417,19 +419,35 @@ class ProfileStorage:
             raise ValueError(f"Unexpected profile link: {path}")
         return path
 
-    def list_profiles(self) -> dict[str, str]:
+    def list_profiles(self, *, strict=False) -> dict[str, str]:
         result = {}
         if not self.profiles.exists():
             return result
-        seen = set()
+        seen = {}
         for directory in self.profiles.iterdir():
             if not directory.is_dir() or directory.is_symlink():
                 continue
-            path = self.profile_path(directory.name)
-            name = read_object(path / "profile.json").get("name")
-            if not isinstance(name, str) or not name.strip() or name.casefold() in seen:
-                raise ValueError(f"Invalid or duplicate profile name in {path}")
-            seen.add(name.casefold())
+            try:
+                path = self.profile_path(directory.name)
+                name = read_object(path / "profile.json").get("name")
+                if not isinstance(name, str) or not name.strip():
+                    raise ValueError(f"Invalid profile name in {path}")
+            except (OSError, ValueError, RecursionError):
+                if strict:
+                    raise
+                continue
+            previous = seen.get(name.casefold())
+            if previous is not None:
+                if strict:
+                    raise ValueError(f"Duplicate profile name in {path}")
+                # Damaged data must not mask a usable profile with the same name.
+                try:
+                    self.read_current_profile(result[previous])
+                except ValueError:
+                    del result[previous]
+                else:
+                    continue
+            seen[name.casefold()] = name
             result[name] = directory.name
         return result
 
@@ -543,6 +561,11 @@ class ProfileStorage:
     def read_profile(self, profile_id: str):
         directory = self.profile_path(profile_id)
         return tuple(read_object(directory / filename) for filename in PROFILE_FILES)
+
+    def read_current_profile(self, profile_id: str):
+        defaults = read_object(self.template / CURSOR)
+        data = _normalized_profile(self.profile_path(profile_id), defaults, legacy=False)
+        return tuple(data[filename] for filename in PROFILE_FILES)
 
     @_locked_operation
     def write_profile_file(self, profile_id: str, filename: str, data: dict):

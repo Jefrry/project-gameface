@@ -3,7 +3,7 @@ from pathlib import Path
 from tkinter import filedialog, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from src.config_manager import ConfigManager, SaveCancelled
+from src.config_manager import ConfigManager, DamagedProfile, SaveCancelled
 from src.profile_storage import (BackupError, InvalidImportSource, MigrationError,
                                  NewerSchemaError, StorageConflict)
 from src.localization import Localization
@@ -32,6 +32,63 @@ class _ProfilePrompt(simpledialog.Dialog):
 
     def apply(self):
         self.result = True
+
+
+class RecoveryDialog(simpledialog.Dialog):
+    CREATE = object()
+
+    def __init__(self, parent, localization, profiles):
+        self.text = localization.text
+        self.profiles = profiles
+        super().__init__(parent, self.text("profiles.title"))
+
+    def body(self, master):
+        key = "profiles.damaged" if self.profiles else "profiles.no_usable"
+        ttk.Label(master, text=self.text(key), wraplength=440).pack(padx=15, pady=12)
+        if self.profiles:
+            choices = ttk.Combobox(master, values=self.profiles, state="readonly", width=36)
+            choices.pack(fill="x", padx=15)
+            select = ttk.Button(master, text=self.text("profiles.use_selected"),
+                                state="disabled", command=lambda: self.choose(choices.get()))
+            select.pack(fill="x", padx=15, pady=6)
+            choices.bind("<<ComboboxSelected>>", lambda _: select.configure(state="normal"))
+        ttk.Button(master, text=self.text("profiles.create_factory"),
+                   command=lambda: self.choose(self.CREATE)).pack(fill="x", padx=15, pady=6)
+
+    def buttonbox(self):
+        ttk.Button(self, text=self.text("common.cancel"), command=self.cancel).pack(pady=8)
+        self.bind("<Escape>", self.cancel)
+
+    def choose(self, name):
+        self.result = name
+        self.cancel()
+
+
+def start_profiles(parent):
+    config = None
+    while True:
+        try:
+            config = ConfigManager()
+            try:
+                config.start()
+                return True
+            except DamagedProfile:
+                logging.exception("Cannot load the saved profile")
+            localization = Localization(config)
+            choice = RecoveryDialog(parent, localization, list(config.recovery_profiles())).result
+            if choice is None:
+                return False
+            name = config.add_profile() if choice is RecoveryDialog.CREATE else choice
+            try:
+                config.start(replacement=name)
+                return True
+            except ValueError:
+                ProfileDialog(parent, localization, "load_error", name)
+        except OSError as error:
+            logging.exception("Could not open profile storage")
+            localization = Localization(config, language=getattr(error, "language", None))
+            if not StorageDialog(parent, localization, error, str(error)).result:
+                return False
 
 
 class ImportReport(simpledialog.Dialog):
