@@ -13,7 +13,7 @@
     "rename": "Rename profile",
     "delete": "Delete profile",
     "confirm_delete": "Delete profile “{name}” and all its settings?",
-    "invalid": "Use Latin letters, digits, hyphens or underscores for the profile name.",
+    "invalid": "Use letters, digits, spaces, parentheses, hyphens or underscores. Remove leading and trailing spaces.",
     "duplicate": "A profile named “{name}” already exists.",
     "add_error": "Could not create the profile.",
     "rename_error": "Could not rename profile “{name}”.",

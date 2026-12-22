@@ -213,8 +213,9 @@ class CommandTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         template = Path(__file__).resolve().parents[1] / "configs/default"
         profiles.storage = ProfileStorage(template, Path(directory.name))
-        profiles.storage.create_profile("new")
-        path = profiles.storage.profile_path("new")
+        profile_id = profiles.storage.create_profile("new")
+        profiles.profile_ids = profiles.storage.list_profiles()
+        path = profiles.storage.profile_path(profile_id)
         (path / "keyboard_bindings.json").write_text(json.dumps(profiles.keyboard_bindings))
         (path / "mouse_bindings.json").write_text(json.dumps(profiles.mouse_bindings))
 

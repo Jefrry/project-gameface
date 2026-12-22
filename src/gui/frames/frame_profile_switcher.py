@@ -185,7 +185,7 @@ class ItemProfileSwitcher(SafeDisposableFrame):
         if set(ConfigManager().list_profile()) == set(name_list):
             return
         logger.info(
-            f"Profile directory changed {ConfigManager().profiles} != {name_list}, reload..."
+            f"Profile directory changed {ConfigManager().list_profile()} != {name_list}, reload..."
         )
 
         # Delete all divs and re-create
@@ -432,7 +432,7 @@ class FrameProfileSwitcher():
         shift_y = self.root_window.winfo_rooty()
 
         # Popup
-        n_rows = len(ConfigManager().profiles) + 2
+        n_rows = len(ConfigManager().list_profile()) + 2
 
        
 

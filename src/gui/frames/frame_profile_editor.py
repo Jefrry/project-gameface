@@ -174,8 +174,8 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
 
 
     def check_profile_name_valid(self, div, var, index, mode):
-        pattern = re.compile(r'^[a-zA-Z0-9_-]+$')
-        is_valid_input = bool(pattern.match(div["entry_var"].get()))
+        name = div["entry_var"].get()
+        is_valid_input = name == name.strip() and bool(re.fullmatch(r"[\w ()-]+", name))
 
         # Change border color
         if is_valid_input:
@@ -195,7 +195,7 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
         old_name = div["profile_name"]
         if name != old_name:
             try:
-                saved = ConfigManager().rename_profile(old_name, name)
+                ConfigManager().rename_profile(old_name, name)
             except FileExistsError:
                 self.dialog("duplicate", name)
                 return
@@ -204,8 +204,6 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
                 self.dialog("rename_error", old_name)
                 return
             div["profile_name"] = name
-            if not saved:
-                self.dialog("settings_error", name)
 
         div["is_editing"] = False
         div["entry"].configure(state="disabled", border_width=0)

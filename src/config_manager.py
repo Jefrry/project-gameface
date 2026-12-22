@@ -46,7 +46,8 @@ class ConfigManager(metaclass=Singleton):
 
         self.storage = ProfileStorage(Path(resource_path("configs/default")))
         self.settings = self.storage.open_settings()
-        self.profiles = self.list_profile()
+        self.profile_ids = self.storage.list_profiles()
+        self.active_profile_id = None
 
     def update_settings(self, **changes):
         settings = {**self.settings, **changes}
@@ -56,44 +57,44 @@ class ConfigManager(metaclass=Singleton):
     def start(self):
         if not self.is_started:
             logger.info("Start ConfigManager singleton")
-            self.load_profile(self.settings["default"])
+            active = self.settings["active_profile_id"]
+            self.load_profile(next(name for name, uid in self.profile_ids.items() if uid == active))
             self.is_started = True
 
     def list_profile(self) -> list:
-        return self.storage.list_profiles()
+        return sorted(self.profile_ids)
 
     def remove_profile(self, profile_name):
         logger.info(f"Remove profile {profile_name}")
-        self.storage.remove_profile(profile_name)
-        self.profiles.remove(profile_name)
-        logger.info(f"Current profiles: {self.profiles}")
+        profile_id = self.profile_ids[profile_name]
+        if profile_id == self.active_profile_id:
+            raise OSError("Switch profiles before removing the active profile")
+        self.storage.remove_profile(profile_id)
+        del self.profile_ids[profile_name]
 
     def add_profile(self):
         # Random name base on local timestamp
         new_profile_name = "profile_z" + str(hex(int(time.time() * 1000)))[2:]
         logger.info(f"Add profile {new_profile_name}")
-        self.storage.create_profile(new_profile_name)
-        self.profiles.append(new_profile_name)
-        logger.info(f"Current profiles: {self.profiles}")
+        self.profile_ids[new_profile_name] = self.storage.create_profile(new_profile_name)
 
-    def rename_profile(self, old_profile_name, new_profile_name) -> bool:
-        logger.info(f"Rename profile {old_profile_name} to {new_profile_name}")
-        self.storage.rename_profile(old_profile_name, new_profile_name)
-        self.profiles.remove(old_profile_name)
-        self.profiles.append(new_profile_name)
-
-        if self.curr_profile_name.get() == old_profile_name:
+    def rename_profile(self, old_profile_name: str, new_profile_name: str):
+        profile_id = self.profile_ids[old_profile_name]
+        self.storage.rename_profile(profile_id, new_profile_name)
+        del self.profile_ids[old_profile_name]
+        self.profile_ids[new_profile_name] = profile_id
+        if self.active_profile_id == profile_id:
             self.curr_profile_name.set(new_profile_name)
-            return self._remember_profile(new_profile_name)
-        return True
 
     def load_profile(self, profile_name: str):
         logger.info("Loading profile: %s", profile_name)
-        config, mouse_bindings, keyboard_bindings = self.storage.read_profile(profile_name)
+        profile_id = self.profile_ids[profile_name]
+        config, mouse_bindings, keyboard_bindings = self.storage.read_profile(profile_id)
 
         previous_config = self.config
         if self.before_profile_change:
             self.before_profile_change()
+        self.active_profile_id = profile_id
         self.config = config
         self.mouse_bindings = mouse_bindings
         self.keyboard_bindings = keyboard_bindings
@@ -108,12 +109,9 @@ class ConfigManager(metaclass=Singleton):
     def switch_profile(self, profile_name: str) -> bool:
         logger.info(f"Switching to profile: {profile_name}")
         self.load_profile(profile_name)
-        return self._remember_profile(profile_name)
-
-    def _remember_profile(self, profile_name: str) -> bool:
         # The profile is already active even if saving the preference fails.
         try:
-            self.update_settings(default=profile_name)
+            self.update_settings(active_profile_id=self.active_profile_id)
         except OSError:
             logger.exception("Could not save the selected profile")
             return False
@@ -128,7 +126,7 @@ class ConfigManager(metaclass=Singleton):
 
     def write_config_file(self):
         self.storage.write_profile_file(
-            self.curr_profile_name.get(), CURSOR, self.config)
+            self.active_profile_id, CURSOR, self.config)
 
     def apply_config(self):
         logger.info("Applying config")
@@ -173,7 +171,7 @@ class ConfigManager(metaclass=Singleton):
 
     def write_mouse_bindings_file(self):
         self.storage.write_profile_file(
-            self.curr_profile_name.get(), MOUSE_BINDINGS, self.mouse_bindings)
+            self.active_profile_id, MOUSE_BINDINGS, self.mouse_bindings)
 
     # ------------------------------ KEYBOARD BINDINGS CONFIG ----------------------------- #
 
@@ -230,7 +228,7 @@ class ConfigManager(metaclass=Singleton):
 
     def write_keyboard_bindings_file(self):
         self.storage.write_profile_file(
-            self.curr_profile_name.get(), KEYBOARD_BINDINGS, self.keyboard_bindings)
+            self.active_profile_id, KEYBOARD_BINDINGS, self.keyboard_bindings)
 
     # ---------------------------------------------------------------------------- #
     def apply_all(self):
