@@ -19,6 +19,7 @@ from PIL import Image
 
 from src.config_manager import ConfigManager
 from src.localization import Localization
+from src.utils.paths import resource_path
 
 ITEM_HEIGHT = 48
 ICON_SIZE = (68, 48)
@@ -77,7 +78,7 @@ class Dropdown():
         divs = {}
         for row, (gesture, image_path) in enumerate(ges_images.items()):
             image = customtkinter.CTkImage(
-                Image.open(image_path).resize(ICON_SIZE), size=ICON_SIZE)
+                Image.open(resource_path(image_path)).resize(ICON_SIZE), size=ICON_SIZE)
 
             # Label ?
             row_btn = customtkinter.CTkButton(master=master,

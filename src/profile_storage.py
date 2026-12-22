@@ -15,9 +15,11 @@
 """Per-user profile data shared by source and packaged Gameface."""
 
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -27,6 +29,8 @@ from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 from platformdirs import user_data_path
+
+from src import shape_list
 
 
 CURSOR = "cursor.json"
@@ -43,6 +47,96 @@ def read_object(path: Path) -> dict:
         data = json.load(file)
     if not isinstance(data, dict):
         raise ValueError(f"Expected a JSON object in {path}")
+    return data
+
+
+class InvalidImportSource(ValueError):
+    """The selected folder does not contain legacy Gameface profiles."""
+
+
+@dataclass(frozen=True)
+class ImportItem:
+    name: str
+    status: str
+    detail: str = ""
+
+
+def _legacy_source(folder: Path):
+    try:
+        candidates = [folder / "_internal" / "configs", folder / "configs"]
+        if folder.name.casefold() == "configs":
+            candidates.insert(0, folder)
+        for directory in candidates:
+            if not directory.is_dir():
+                continue
+            profiles = sorted(p for p in directory.iterdir() if p.is_dir())
+            if not any((p / f).is_file() for p in profiles for f in PROFILE_FILES):
+                continue
+            for filename in ("settings.json", "default.json"):
+                with suppress(OSError, ValueError, RecursionError):
+                    active = read_object(directory / filename).get("default")
+                    if isinstance(active, str) and active:
+                        return profiles, active
+            return profiles, None
+    except OSError as error:
+        raise InvalidImportSource(folder) from error
+    raise InvalidImportSource(folder)
+
+
+def _validate_cursor(cursor, defaults):
+    for key, default in defaults.items():
+        value = cursor[key]
+        if type(value) is not type(default):
+            raise ValueError(key)
+        minimum = 0 if key == "camera_id" or key.startswith("spd_") else 1
+        if type(value) is int and value < minimum:
+            raise ValueError(key)
+    for key in ("pointer_smooth", "shape_smooth", "spd_up", "spd_down", "spd_left", "spd_right"):
+        if cursor[key] > 100:
+            raise ValueError(key)
+    indices = cursor["tracking_vert_idxs"]
+    if not indices or any(type(i) is not int or not 0 <= i < 478 for i in indices):
+        raise ValueError("tracking_vert_idxs")
+
+
+def _normalize_bindings(bindings, device):
+    for gesture, binding in bindings.items():
+        if gesture not in shape_list.available_gestures or gesture == "None" or not isinstance(binding, list):
+            raise ValueError(gesture)
+        if device == "keyboard" and len(binding) == 4:
+            # Same defaults as KeyBinder for pre-throttle keyboard commands.
+            binding.extend([True, 200.0])
+        if len(binding) != (6 if device == "keyboard" else 4):
+            raise ValueError(gesture)
+        kind, action, threshold, mode = binding[:4]
+        if (kind != device or not isinstance(action, str) or not action.strip()
+                or type(threshold) not in (int, float) or not 0 <= threshold <= 1
+                or mode != ("hold" if device == "keyboard" else "single")):
+            raise ValueError(gesture)
+        if device == "mouse" and [kind, action] not in shape_list.available_actions_values:
+            raise ValueError(gesture)
+        if device == "keyboard":
+            if action not in shape_list.keyboard_keys.values():
+                raise ValueError(gesture)
+            hold, delay = binding[4:]
+            if (type(hold) is not bool or type(delay) not in (int, float)
+                    or delay < 0 or not math.isfinite(delay)):
+                raise ValueError(gesture)
+
+
+def _normalized_profile(directory, defaults):
+    data = {}
+    for filename in PROFILE_FILES:
+        try:
+            values = read_object(directory / filename)
+            if filename == CURSOR:
+                values = {**defaults, **values}
+                _validate_cursor(values, defaults)
+            else:
+                _normalize_bindings(values, "mouse" if filename == MOUSE_BINDINGS else "keyboard")
+            data[filename] = values
+        except (OSError, ValueError, RecursionError, OverflowError) as error:
+            raise ValueError(filename) from error
     return data
 
 
@@ -352,18 +446,87 @@ class ProfileStorage:
         return self._copy_profile(self.template, name)
 
     def _copy_profile(self, source: Path, name: str) -> str:
+        files = {filename: (source / filename).read_bytes() for filename in PROFILE_FILES}
+        return self._create_profile({"name": name}, files)
+
+    def _create_profile(self, metadata, files):
         profile_id = str(uuid4())
         target = self.profile_path(profile_id)
-        files = {filename: (source / filename).read_bytes() for filename in PROFILE_FILES}
         target.mkdir(parents=True)
         try:
             for filename, contents in files.items():
                 (target / filename).write_bytes(contents)
-            self._write_json(target / "profile.json", {"name": name})
+            self._write_json(target / "profile.json", metadata)
         except Exception:
             shutil.rmtree(target)
             raise
         return profile_id
+
+    def _import_matches(self, profiles, prepared, defaults):
+        # Only a suffix added by import is ignored. A manual rename replaces
+        # profile.json, so the new name becomes the profile's own identity.
+        matches = {}
+        for name, uid in profiles.items():
+            directory = self.profile_path(uid)
+            metadata = read_object(directory / "profile.json")
+            original = metadata.get("import_name", name)
+            if isinstance(original, str) and original in prepared:
+                with suppress(ValueError):
+                    if _normalized_profile(directory, defaults) == prepared[original]:
+                        matches[original] = name
+        return matches
+
+    def import_profiles(self, folder: Path) -> list[ImportItem]:
+        sources, active = _legacy_source(folder)
+        defaults = read_object(self.template / CURSOR)
+        prepared = {}
+        report = []
+        for source in sources:
+            if not source.name.strip():
+                report.append(ImportItem(source.name, "invalid_name"))
+                continue
+            try:
+                prepared[source.name] = _normalized_profile(source, defaults)
+            except ValueError as error:
+                report.append(ImportItem(source.name, "invalid", str(error)))
+        if not prepared:
+            return report
+
+        with self.backed_up_operation():
+            settings = read_object(self.settings)
+            profiles = self.list_profiles()
+            taken = {name.casefold() for name in profiles}
+            matches = self._import_matches(profiles, prepared, defaults)
+            selected = None
+            for original, content in prepared.items():
+                if original in matches:
+                    name = matches[original]
+                    report.append(ImportItem(original, "duplicate", name))
+                else:
+                    name = original
+                    suffix = 2
+                    while name.casefold() in taken:
+                        name = f"{original} ({suffix})"
+                        suffix += 1
+                    metadata = {"name": name}
+                    if name != original:
+                        metadata["import_name"] = original
+                    files = {key: json.dumps(value, indent=4).encode() for key, value in content.items()}
+                    try:
+                        profiles[name] = self._create_profile(metadata, files)
+                    except OSError:
+                        report.append(ImportItem(original, "write_failed"))
+                        continue
+                    taken.add(name.casefold())
+                    report.append(ImportItem(original, "imported", name))
+                if original == active and profiles[name] != settings["active_profile_id"]:
+                    selected = name
+            if selected:
+                try:
+                    self.write_settings(dict(settings, active_profile_id=profiles[selected]))
+                except OSError:
+                    report.append(ImportItem(selected, "selection_failed"))
+        return report
 
     @_locked_operation
     def remove_profile(self, profile_id: str):

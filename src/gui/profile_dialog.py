@@ -1,8 +1,11 @@
 import logging
-from tkinter import simpledialog, ttk
+from pathlib import Path
+from tkinter import filedialog, simpledialog, ttk
+from tkinter.scrolledtext import ScrolledText
 
 from src.config_manager import ConfigManager, SaveCancelled
-from src.profile_storage import BackupError, MigrationError, NewerSchemaError, StorageConflict
+from src.profile_storage import (BackupError, InvalidImportSource, MigrationError,
+                                 NewerSchemaError, StorageConflict)
 from src.localization import Localization
 
 
@@ -29,6 +32,49 @@ class _ProfilePrompt(simpledialog.Dialog):
 
     def apply(self):
         self.result = True
+
+
+class ImportReport(simpledialog.Dialog):
+    def __init__(self, parent, localization, items, active):
+        self.text = localization.text
+        self.active = self.text("import.active").format(name=active)
+        self.lines = [self.text(f"import.{item.status}").format(
+            name=item.name, detail=item.detail) for item in items]
+        super().__init__(parent, self.text("import.title"))
+
+    def body(self, master):
+        ttk.Label(master, text=self.active, wraplength=440).pack(anchor="w", padx=12, pady=8)
+        results = ScrolledText(master, width=58, height=min(14, 2 * len(self.lines) + 2),
+                               wrap="word", font="TkDefaultFont")
+        results.insert("1.0", "\n".join(self.lines))
+        results.configure(state="disabled")
+        results.pack(padx=12, pady=6)
+
+    def buttonbox(self):
+        ttk.Button(self, text=self.text("common.close"), command=self.cancel).pack(pady=8)
+        self.bind("<Escape>", self.cancel)
+
+
+def import_profiles(parent, localization):
+    folder = filedialog.askdirectory(parent=parent, mustexist=True,
+                                     title=localization.text("import.choose"))
+    if not folder:
+        return False
+    config = ConfigManager()
+    previous = config.active_profile_id
+    try:
+        report = config.import_profiles(Path(folder))
+    except SaveCancelled:
+        return False
+    except InvalidImportSource:
+        _ProfilePrompt(parent, localization, localization.text("import.invalid_source"), None)
+        return False
+    except (ValueError, OSError):
+        logging.exception("Could not import profiles")
+        _ProfilePrompt(parent, localization, localization.text("import.error"), None)
+        return False
+    ImportReport(parent, localization, report, config.curr_profile_name.get())
+    return previous != config.active_profile_id or any(item.status == "imported" for item in report)
 
 
 class ProfileDialog(_ProfilePrompt):

@@ -24,7 +24,7 @@ from src.utils.paths import resource_path
 
 from src.config_manager import ConfigManager, SaveCancelled
 from src.gui.balloon import Balloon
-from src.gui.profile_dialog import ProfileDialog, add_profile, switch_profile
+from src.gui.profile_dialog import ProfileDialog, add_profile, import_profiles, switch_profile
 from src.localization import Localization
 from src.gui.frames.safe_disposable_frame import SafeDisposableScrollableFrame
 from src.task_killer import TaskKiller
@@ -442,11 +442,16 @@ class FrameProfileEditor():
                                              text_color=DARK_BLUE,
                                              command=self.add_button_callback)
         add_button.grid(row=2, column=0, padx=15, pady=5, sticky="nw")
+        import_button = customtkinter.CTkButton(
+            self.float_window, text="", fg_color="white", text_color=DARK_BLUE,
+            command=self.import_button_callback)
+        import_button.grid(row=4, column=0, padx=15, pady=(0, 10), sticky="ew")
 
         def refresh():
             top_label.configure(text=localization.text("profiles.title"))
             des_label.configure(text=localization.text("profiles.description"))
             add_button.configure(text=localization.text("profiles.add"))
+            import_button.configure(text=localization.text("import.title"))
 
         localization.subscribe(refresh)
         refresh()
@@ -466,6 +471,11 @@ class FrameProfileEditor():
     def add_button_callback(self):
         if add_profile(self.float_window, self.localization):
             self.inner_frame.refresh_frame()
+
+    def import_button_callback(self):
+        if import_profiles(self.float_window, self.localization):
+            self.inner_frame.refresh_frame()
+            self.main_gui_callback("refresh_profiles")
 
     def lift_window(self, event):
         """Lift windows when root window get focus

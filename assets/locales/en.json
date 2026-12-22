@@ -14,6 +14,19 @@
     "backup_error": "Could not complete the backup. Profiles and settings are unchanged.\n\n{path}\n\n{reason}\n\nCheck free space and permissions, then try again.",
     "write_error": "Could not access the profile data.\n\n{path}\n\n{reason}\n\nCheck your permissions and try again."
   },
+  "import": {
+    "title": "Import profiles",
+    "choose": "Select the old Gameface folder or its configs folder",
+    "invalid_source": "No Gameface profiles found. Select the unpacked Gameface folder or its configs folder and check read permissions.",
+    "error": "Could not read the current profile data. Check the data folder and permissions.",
+    "active": "Active profile: {name}",
+    "invalid_name": "Skipped a profile with a blank name.",
+    "imported": "Imported “{name}” as “{detail}”.",
+    "duplicate": "Skipped “{name}”. An identical profile already exists as “{detail}”.",
+    "invalid": "Skipped “{name}”. The file {detail} is missing, unreadable or invalid.",
+    "write_failed": "Could not save “{name}”. Check free space and write permissions.",
+    "selection_failed": "Could not save “{name}” as the active profile. The previous selection was kept."
+  },
   "profiles": {
     "manage": "Manage Profiles",
     "add": "Add Profile",

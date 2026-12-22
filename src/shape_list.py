@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from src.utils.paths import resource_path
-
 # Right-Left swapped
 blendshape_names = [
     "None",
@@ -95,8 +93,6 @@ available_gestures = {
     "Eye blink left": "assets/images/dropdowns/Eye blink left.png",
     "Eye blink right": "assets/images/dropdowns/Eye blink right.png",
 }
-# Convert to absolute resource paths
-available_gestures = {k: resource_path(v) for k, v in available_gestures.items()}
 for k, v in available_gestures.items():
     assert k in blendshape_names, f"{k} not in blendshape_names"
 available_gestures_keys = list(available_gestures.keys())

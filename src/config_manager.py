@@ -77,12 +77,27 @@ class ConfigManager(metaclass=Singleton):
     def start(self):
         if not self.is_started:
             logger.info("Start ConfigManager singleton")
-            active = self.settings["active_profile_id"]
-            self.load_profile(next(name for name, uid in self.profile_ids.items() if uid == active))
+            self._load_saved_profile()
             self.is_started = True
+
+    def _load_saved_profile(self):
+        active = self.settings["active_profile_id"]
+        self.load_profile(next(name for name, uid in self.profile_ids.items() if uid == active))
 
     def list_profile(self) -> list:
         return sorted(self.profile_ids)
+
+    def import_profiles(self, folder: Path):
+        def import_and_refresh():
+            with self.storage.write_operation():
+                report = self.storage.import_profiles(folder)
+                self.profile_ids = self.storage.list_profiles()
+                self.settings = self.storage.open_settings()
+                if self.settings["active_profile_id"] != self.active_profile_id:
+                    self._load_saved_profile()
+                return report
+
+        return self._save(import_and_refresh)
 
     def remove_profile(self, profile_name):
         logger.info(f"Remove profile {profile_name}")
