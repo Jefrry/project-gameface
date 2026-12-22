@@ -57,7 +57,7 @@ class FrameMenu(SafeDisposableFrame):
 
         profile_btn.grid(row=0,
                          column=0,
-                         padx=35,
+                         padx=(35, 5),
                          pady=10,
                          ipadx=0,
                          ipady=0,

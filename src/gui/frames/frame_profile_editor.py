@@ -64,7 +64,7 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
         super().__init__(top_level, **kwargs)
         self.localization = owner_frame.localization
         self.dialog = partial(ProfileDialog, top_level, self.localization)
-        self.hint = Balloon(top_level, resource_path("assets/images/balloon.png"))
+        self.hint = Balloon(top_level, resource_path("assets/images/balloon.png"), compact=True)
         self.main_gui_callback = main_gui_callback
         self.is_active = False
 
