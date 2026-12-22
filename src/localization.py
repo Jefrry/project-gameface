@@ -21,9 +21,9 @@ def windows_language() -> str:
 
 
 class Localization:
-    def __init__(self, config: ConfigManager):
+    def __init__(self, config: ConfigManager = None):
         self.config = config
-        saved = config.settings.get("language")
+        saved = config.settings.get("language") if config else None
         self.language = saved if isinstance(saved, str) and saved in LANGUAGES else windows_language()
         self.listeners: list[Callable[[], None]] = []
         self.catalogs = {}

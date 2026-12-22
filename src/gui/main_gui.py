@@ -22,6 +22,7 @@ import src.gui.frames as frames
 import src.gui.pages as pages
 from src.config_manager import ConfigManager
 from src.localization import Localization
+from src.gui.profile_dialog import StorageDialog
 from src.controllers import MouseController
 
 from src.utils.paths import resource_path
@@ -34,11 +35,16 @@ logger = logging.getLogger("MainGUi")
 
 class MainGui():
 
+    def retry_save(self, error, root):
+        parent = self.tk_root.grab_current() or self.tk_root
+        return StorageDialog(parent, self.localization, error, root).result
+
     def __init__(self, tk_root):
         logger.info("Init MainGui")
         super().__init__()
         self.tk_root = tk_root
         self.localization = Localization(ConfigManager())
+        ConfigManager().on_save_error = self.retry_save
 
         self.tk_root.geometry("1024x658")
         self.tk_root.title(f"Project Gameface {ConfigManager().version}")

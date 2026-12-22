@@ -22,7 +22,7 @@ import customtkinter
 from PIL import Image
 from src.utils.paths import resource_path
 
-from src.config_manager import ConfigManager
+from src.config_manager import ConfigManager, SaveCancelled
 from src.gui.balloon import Balloon
 from src.gui.profile_dialog import ProfileDialog, add_profile, switch_profile
 from src.localization import Localization
@@ -199,6 +199,8 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
             except FileExistsError:
                 self.dialog("duplicate", name)
                 return
+            except SaveCancelled:
+                return
             except OSError:
                 logger.exception("Could not rename profile")
                 self.dialog("rename_error", old_name)
@@ -227,6 +229,8 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
 
         try:
             ConfigManager().remove_profile(name)
+        except SaveCancelled:
+            return
         except OSError:
             logger.exception("Could not delete profile")
             self.dialog("delete_error", name)

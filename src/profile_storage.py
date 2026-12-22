@@ -14,9 +14,14 @@
 
 """Per-user profile data shared by source and packaged Gameface."""
 
+from contextlib import contextmanager, suppress
+from functools import wraps
 import json
+import os
 from pathlib import Path
 import shutil
+from tempfile import NamedTemporaryFile
+from threading import RLock
 from uuid import UUID, uuid4
 
 from platformdirs import user_data_path
@@ -36,6 +41,41 @@ def read_object(path: Path) -> dict:
     return data
 
 
+class StorageConflict(OSError):
+    """Another process owns the lock or changed the store since we loaded it."""
+
+    def __init__(self, path, *, busy=False):
+        super().__init__(str(path))
+        self.busy = busy
+
+
+@contextmanager
+def _locked_file(path: Path):
+    # Never unlink the lock file. All processes must lock the same inode.
+    def create_if_missing(name, flags):
+        return os.open(name, flags | os.O_CREAT, 0o600)
+
+    with open(path, "r+b", opener=create_if_missing) as file:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (PermissionError, BlockingIOError) as error:
+            raise StorageConflict(path.parent, busy=True) from error
+        yield file  # Closing releases the OS lock, including on process exit.
+
+
+def _locked_operation(operation):
+    @wraps(operation)
+    def protected(self, *args, **kwargs):
+        with self.write_operation():
+            return operation(self, *args, **kwargs)
+    return protected
+
+
 class ProfileStorage:
     def __init__(self, template: Path, root: Path = None):
         self.template = template
@@ -43,11 +83,48 @@ class ProfileStorage:
         self.profiles = self.root / "profiles_by_id"
         self.settings = self.root / "settings.json"
 
+        self._lock_path = self.root / ".profiles.lock"
+        self._mutex = RLock()
+        self._lock_file = None
+        self._revision = None
+
+    @contextmanager
+    def write_operation(self):
+        """Hold across an entire import or migration, including nested saves."""
+        with self._mutex:
+            if self._lock_file is not None:
+                yield
+                return
+            self.root.mkdir(parents=True, exist_ok=True)
+            with _locked_file(self._lock_path) as file:
+                # Byte zero is reserved for the Windows range lock.
+                file.seek(1)
+                revision = file.read(16) or bytes(16)
+                if self._revision is not None and revision != self._revision:
+                    raise StorageConflict(self.root)
+                self._revision = revision
+                self._lock_file = file
+                try:
+                    yield
+                finally:
+                    self._lock_file = None
+
+    def _set_revision(self, revision: bytes):
+        self._lock_file.seek(1)
+        self._lock_file.write(revision)
+        self._lock_file.flush()
+        self._revision = revision
+
+    @_locked_operation
     def open_settings(self) -> dict:
-        self.root.mkdir(parents=True, exist_ok=True)
         # Missing or unreadable settings in a populated store are not a first run.
-        if not any(self.root.iterdir()):
-            self.write_settings({"active_profile_id": self.create_profile("default")})
+        if not any(p != self._lock_path for p in self.root.iterdir()):
+            try:
+                self.write_settings({"active_profile_id": self.create_profile("default")})
+            except Exception:
+                if self.profiles.exists():
+                    shutil.rmtree(self.profiles)
+                raise
         settings = read_object(self.settings)
         if "schema_version" in settings:
             raise ValueError(f"Unsupported profile schema in {self.settings}")
@@ -83,15 +160,30 @@ class ProfileStorage:
             raise
         return upgraded
 
+    @_locked_operation
     def write_settings(self, settings: dict):
         self._write_json(self.settings, settings)
 
-    @staticmethod
-    def _write_json(path: Path, data: dict):
-        temporary = path.with_suffix(".tmp")
-        with temporary.open("w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False)
-        temporary.replace(path)
+    def _write_json(self, path: Path, data: dict, **options):
+        file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                  suffix=".tmp", delete=False)
+        temporary = Path(file.name)
+        try:
+            with file:
+                json.dump(data, file, ensure_ascii=False, **options)
+            # Publish the revision first so a crash after replace cannot leave
+            # old writers valid. A rejected replace leaves the old data intact.
+            previous = self._revision
+            self._set_revision(uuid4().bytes)
+            try:
+                temporary.replace(path)
+            except OSError:
+                self._set_revision(previous)
+                raise
+        except Exception:
+            with suppress(OSError):
+                temporary.unlink()
+            raise
 
     def profile_path(self, profile_id: str) -> Path:
         if str(UUID(profile_id)) != profile_id:
@@ -124,6 +216,7 @@ class ProfileStorage:
             if existing.casefold() == name.casefold() and existing_id != profile_id:
                 raise FileExistsError(name)
 
+    @_locked_operation
     def create_profile(self, name: str) -> str:
         self._check_name(name)
         return self._copy_profile(self.template, name)
@@ -142,11 +235,14 @@ class ProfileStorage:
             raise
         return profile_id
 
+    @_locked_operation
     def remove_profile(self, profile_id: str):
         if read_object(self.settings)["active_profile_id"] == profile_id:
             raise OSError("Cannot remove the saved active profile")
+        self._set_revision(uuid4().bytes)
         shutil.rmtree(self.profile_path(profile_id))
 
+    @_locked_operation
     def rename_profile(self, profile_id: str, name: str):
         self._check_name(name, profile_id)
         self._write_json(self.profile_path(profile_id) / "profile.json", {"name": name})
@@ -155,9 +251,9 @@ class ProfileStorage:
         directory = self.profile_path(profile_id)
         return tuple(read_object(directory / filename) for filename in PROFILE_FILES)
 
+    @_locked_operation
     def write_profile_file(self, profile_id: str, filename: str, data: dict):
         if filename not in PROFILE_FILES:
             raise ValueError(filename)
         path = self.profile_path(profile_id) / filename
-        with path.open("w", encoding="utf-8") as file:
-            json.dump(data, file, indent=4, sort_keys=filename != CURSOR)
+        self._write_json(path, data, indent=4, sort_keys=filename != CURSOR)

@@ -24,6 +24,9 @@ if sys.stderr is None:
 import customtkinter
 
 import src.gui as gui
+from src.config_manager import ConfigManager
+from src.gui.profile_dialog import StorageDialog
+from src.localization import Localization
 from src.pipeline import Pipeline
 from src.task_killer import TaskKiller
 
@@ -65,6 +68,15 @@ if __name__ == "__main__":
     tk_root = customtkinter.CTk()
 
     logging.info("Starting main app.")
+    while True:
+        try:
+            ConfigManager().start()
+            break
+        except OSError as error:
+            logging.exception("Could not open profile storage")
+            if not StorageDialog(tk_root, Localization(), error, str(error)).result:
+                tk_root.destroy()
+                sys.exit(1)
     TaskKiller().start()
 
     main_app = MainApp(tk_root)

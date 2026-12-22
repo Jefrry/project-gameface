@@ -28,7 +28,13 @@ VERSION = "0.6.1"
 logger = logging.getLogger("ConfigManager")
 
 
+class SaveCancelled(OSError):
+    """The interface already explained the error and the user declined retry."""
+
+
 class ConfigManager(metaclass=Singleton):
+
+    on_save_error = None
 
     def __init__(self):
         logger.info("Intialize ConfigManager singleton")
@@ -45,13 +51,27 @@ class ConfigManager(metaclass=Singleton):
         self.is_started = False
 
         self.storage = ProfileStorage(Path(resource_path("configs/default")))
-        self.settings = self.storage.open_settings()
-        self.profile_ids = self.storage.list_profiles()
+        with self.storage.write_operation():
+            self.settings = self.storage.open_settings()
+            self.profile_ids = self.storage.list_profiles()
         self.active_profile_id = None
+
+    def _save(self, operation, *args):
+        while True:
+            try:
+                return operation(*args)
+            except FileExistsError:
+                raise
+            except OSError as error:
+                if self.on_save_error is None:
+                    raise
+                logger.exception("Could not save profile data")
+                if not self.on_save_error(error, self.storage.root):
+                    raise SaveCancelled() from error
 
     def update_settings(self, **changes):
         settings = {**self.settings, **changes}
-        self.storage.write_settings(settings)
+        self._save(self.storage.write_settings, settings)
         self.settings = settings
 
     def start(self):
@@ -69,27 +89,30 @@ class ConfigManager(metaclass=Singleton):
         profile_id = self.profile_ids[profile_name]
         if profile_id == self.active_profile_id:
             raise OSError("Switch profiles before removing the active profile")
-        self.storage.remove_profile(profile_id)
+        self._save(self.storage.remove_profile, profile_id)
         del self.profile_ids[profile_name]
 
     def add_profile(self):
         # Random name base on local timestamp
         new_profile_name = "profile_z" + str(hex(int(time.time() * 1000)))[2:]
         logger.info(f"Add profile {new_profile_name}")
-        self.profile_ids[new_profile_name] = self.storage.create_profile(new_profile_name)
+        self.profile_ids[new_profile_name] = self._save(self.storage.create_profile, new_profile_name)
 
     def rename_profile(self, old_profile_name: str, new_profile_name: str):
         profile_id = self.profile_ids[old_profile_name]
-        self.storage.rename_profile(profile_id, new_profile_name)
+        self._save(self.storage.rename_profile, profile_id, new_profile_name)
         del self.profile_ids[old_profile_name]
         self.profile_ids[new_profile_name] = profile_id
         if self.active_profile_id == profile_id:
             self.curr_profile_name.set(new_profile_name)
 
-    def load_profile(self, profile_name: str):
+    def load_profile(self, profile_name: str, *, remember=False):
         logger.info("Loading profile: %s", profile_name)
         profile_id = self.profile_ids[profile_name]
         config, mouse_bindings, keyboard_bindings = self.storage.read_profile(profile_id)
+
+        if remember:
+            self.update_settings(active_profile_id=profile_id)
 
         previous_config = self.config
         if self.before_profile_change:
@@ -108,12 +131,9 @@ class ConfigManager(metaclass=Singleton):
 
     def switch_profile(self, profile_name: str) -> bool:
         logger.info(f"Switching to profile: {profile_name}")
-        self.load_profile(profile_name)
-        # The profile is already active even if saving the preference fails.
         try:
-            self.update_settings(active_profile_id=self.active_profile_id)
-        except OSError:
-            logger.exception("Could not save the selected profile")
+            self.load_profile(profile_name, remember=True)
+        except SaveCancelled:
             return False
         return True
 
@@ -124,15 +144,18 @@ class ConfigManager(metaclass=Singleton):
         self.temp_config[field] = value
         self.unsave_configs = True
 
-    def write_config_file(self):
-        self.storage.write_profile_file(
-            self.active_profile_id, CURSOR, self.config)
+    def _save_current(self, filename, data):
+        try:
+            self._save(self.storage.write_profile_file, self.active_profile_id, filename, data)
+        except SaveCancelled:
+            # The controls already reflect these live changes. Keep them marked unsaved.
+            return False
+        return True
 
     def apply_config(self):
         logger.info("Applying config")
         self.config = copy.deepcopy(self.temp_config)
-        self.write_config_file()
-        self.unsave_configs = False
+        self.unsave_configs = not self._save_current(CURSOR, self.config)
 
     # ------------------------------ MOUSE BINDINGS CONFIG ----------------------------- #
 
@@ -166,12 +189,8 @@ class ConfigManager(metaclass=Singleton):
     def apply_mouse_bindings(self):
         logger.info("Applying keybinds")
         self.mouse_bindings = copy.deepcopy(self.temp_mouse_bindings)
-        self.write_mouse_bindings_file()
-        self.unsave_mouse_bindings = False
-
-    def write_mouse_bindings_file(self):
-        self.storage.write_profile_file(
-            self.active_profile_id, MOUSE_BINDINGS, self.mouse_bindings)
+        self.unsave_mouse_bindings = not self._save_current(
+            MOUSE_BINDINGS, self.mouse_bindings)
 
     # ------------------------------ KEYBOARD BINDINGS CONFIG ----------------------------- #
 
@@ -223,12 +242,8 @@ class ConfigManager(metaclass=Singleton):
         logger.info("Applying keyboard bindings")
 
         self.keyboard_bindings = copy.deepcopy(self.temp_keyboard_bindings)
-        self.write_keyboard_bindings_file()
-        self.unsave_keyboard_bindings = False
-
-    def write_keyboard_bindings_file(self):
-        self.storage.write_profile_file(
-            self.active_profile_id, KEYBOARD_BINDINGS, self.keyboard_bindings)
+        self.unsave_keyboard_bindings = not self._save_current(
+            KEYBOARD_BINDINGS, self.keyboard_bindings)
 
     # ---------------------------------------------------------------------------- #
     def apply_all(self):

@@ -5,6 +5,12 @@
     "apply": "Apply",
     "cancel": "Cancel"
   },
+  "storage": {
+    "retry": "Retry",
+    "busy": "Another instance of Gameface is updating the profiles. Wait for it to finish and try again.\n\n{path}",
+    "conflict": "Another instance of Gameface changed the profiles. Your changes were not saved. Restart Gameface to load the latest data.\n\n{path}",
+    "write_error": "Could not access the profile data.\n\n{path}\n\n{reason}\n\nCheck your permissions and try again."
+  },
   "profiles": {
     "manage": "Manage Profiles",
     "add": "Add Profile",
