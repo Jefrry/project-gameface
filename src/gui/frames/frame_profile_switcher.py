@@ -23,6 +23,8 @@ from PIL import Image
 from src.utils.paths import resource_path
 
 from src.config_manager import ConfigManager
+from src.localization import Localization
+from src.gui.profile_dialog import add_profile, switch_profile
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
 from src.task_killer import TaskKiller
 
@@ -65,6 +67,7 @@ class ItemProfileSwitcher(SafeDisposableFrame):
 
         super().__init__(top_level, **kwargs)
         self.owner_frame = owner_frame
+        self.localization = owner_frame.localization
         self.main_gui_callback = main_gui_callback
         self.is_active = False
 
@@ -72,6 +75,7 @@ class ItemProfileSwitcher(SafeDisposableFrame):
         self.grid_columnconfigure(0, weight=1)
 
         self.divs = self.load_initial_profiles()
+        self.localization.subscribe(self.refresh_text)
 
         div_id = self.get_div_id(ConfigManager().curr_profile_name.get())
         # self.set_div_selected(self.divs[div_id])
@@ -83,6 +87,11 @@ class ItemProfileSwitcher(SafeDisposableFrame):
         self.configure(background_corner_colors=[
             "#000000", "#000000", "#000000", "#000000"
         ])
+
+    def refresh_text(self):
+        for div in self.divs.values():
+            if "action" in div:
+                div["wrap_label"].configure(text=self.localization.text(div["action"]))
 
     def load_initial_profiles(self):
         """Create div according to profiles in config
@@ -170,9 +179,8 @@ class ItemProfileSwitcher(SafeDisposableFrame):
         logger.info("Refresh frame_profile")
 
         # Check if folders same as divs
-        name_list = [div["profile_name"] for _, div in self.divs.items()]
-        name_list.remove("Manage Profiles")
-        name_list.remove("Add Profile")
+        name_list = [div["profile_name"] for div in self.divs.values()
+                     if div["profile_name"] is not None]
 
         if set(ConfigManager().list_profile()) == set(name_list):
             return
@@ -201,7 +209,9 @@ class ItemProfileSwitcher(SafeDisposableFrame):
 
     def switch_div_profile(self, div, event):
         # profile item click callback
-        ConfigManager().switch_profile(div["profile_name"])
+        name = div["profile_name"]
+        if not switch_profile(self.owner_frame.float_window, self.localization, name):
+            return
         # Refresh values in each page
         self.main_gui_callback("refresh_profiles")
         self.owner_frame.hide_window()
@@ -268,9 +278,10 @@ class ItemProfileSwitcher(SafeDisposableFrame):
         prefix_icon = customtkinter.CTkImage(
             Image.open(resource_path("assets/images/edit.png")), size=PREFIX_ICON_SIZE)
 
+        action = "profiles.manage"
         # Box
         wrap_label = customtkinter.CTkLabel(self,
-                                            text="Manage Profiles",
+                                            text=self.localization.text(action),
                                             height=40,
                                             image=prefix_icon,
                                             compound="left",
@@ -291,7 +302,8 @@ class ItemProfileSwitcher(SafeDisposableFrame):
 
         div = {
             "div_id": div_id,
-            "profile_name": "Manage Profiles",
+            "profile_name": None,
+            "action": action,
             "wrap_label": wrap_label,
             "is_hovering": False
         }
@@ -313,9 +325,10 @@ class ItemProfileSwitcher(SafeDisposableFrame):
         prefix_icon = customtkinter.CTkImage(
             Image.open(resource_path("assets/images/add_drop.png")), size=PREFIX_ICON_SIZE)
 
+        action = "profiles.add"
         # Box
         wrap_label = customtkinter.CTkLabel(self,
-                                            text="Add Profile",
+                                            text=self.localization.text(action),
                                             height=40,
                                             image=prefix_icon,
                                             compound="left",
@@ -336,7 +349,8 @@ class ItemProfileSwitcher(SafeDisposableFrame):
 
         div = {
             "div_id": div_id,
-            "profile_name": "Add Profile",
+            "profile_name": None,
+            "action": action,
             "wrap_label": wrap_label,
             "is_hovering": False
         }
@@ -366,7 +380,8 @@ class ItemProfileSwitcher(SafeDisposableFrame):
 
 class FrameProfileSwitcher():
 
-    def __init__(self, root_window, main_gui_callback: callable, **kwargs):
+    def __init__(self, root_window, main_gui_callback: callable, localization: Localization):
+        self.localization = localization
 
         self.root_window = root_window
         self.main_gui_callback = main_gui_callback
@@ -446,7 +461,8 @@ class FrameProfileSwitcher():
 
 
     def dropdown_add_profile(self, event, **kwargs):
-        ConfigManager().add_profile()
+        if not add_profile(self.float_window, self.localization):
+            return
         self.inner_frame.refresh_frame()
         self.show_window()
         

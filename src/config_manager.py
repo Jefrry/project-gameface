@@ -21,13 +21,13 @@ import tkinter as tk
 from pathlib import Path
 
 from src.singleton_meta import Singleton
-from src.task_killer import TaskKiller
 from src.utils.paths import resource_path
 
 
 VERSION = "0.6.1"
 
 DEFAULT_JSON = Path(resource_path("configs/default.json"))
+SETTINGS_JSON = DEFAULT_JSON.with_name("settings.json")
 BACKUP_PROFILE = Path(resource_path("configs/default"))
 
 logger = logging.getLogger("ConfigManager")
@@ -51,21 +51,39 @@ class ConfigManager(metaclass=Singleton):
         self.is_started = False
 
         self.profiles = self.list_profile()
+        self.settings = self._read_settings()
+
+    @staticmethod
+    def _read_settings():
+        # Older installations only have default.json.
+        for path in (SETTINGS_JSON, DEFAULT_JSON):
+            if path.is_file():
+                try:
+                    with path.open(encoding="utf-8") as file:
+                        settings = json.load(file)
+                    if isinstance(settings, dict):
+                        return settings
+                except (OSError, ValueError):
+                    logger.exception("Could not read %s", path)
+        return {}
+
+    def update_settings(self, **changes):
+        settings = {**self.settings, **changes}
+        temporary = SETTINGS_JSON.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as file:
+            json.dump(settings, file)
+        temporary.replace(SETTINGS_JSON)
+        self.settings = settings
 
     def start(self):
         if not self.is_started:
             logger.info("Start ConfigManager singleton")
-            if not DEFAULT_JSON.is_file():
-                logger.critical(f"Missing {DEFAULT_JSON}, exit program...")
-                TaskKiller().exit()
-
             try:
-                with open(DEFAULT_JSON) as f:
-                    self.load_profile(json.load(f)["default"])
+                self.load_profile(self.settings["default"])
             except Exception as e:
                 logging.error(e)
                 logging.error(
-                    f"Failed to load default profile {DEFAULT_JSON}, using first profile instead."
+                    "Failed to load default profile, using first profile instead."
                 )
                 self.load_profile(self.list_profile()[0])
             self.is_started = True
@@ -93,15 +111,22 @@ class ConfigManager(metaclass=Singleton):
         self.profiles.append(new_profile_name)
         logger.info(f"Current profiles: {self.profiles}")
 
-    def rename_profile(self, old_profile_name, new_profile_name):
+    def rename_profile(self, old_profile_name, new_profile_name) -> bool:
         logger.info(f"Rename profile {old_profile_name} to {new_profile_name}")
-        shutil.move(Path(DEFAULT_JSON.parent, old_profile_name),
-                    Path(DEFAULT_JSON.parent, new_profile_name))
+        source = DEFAULT_JSON.parent / old_profile_name
+        target = DEFAULT_JSON.parent / new_profile_name
+        # shutil.move would nest the profile inside an existing directory.
+        if target != source and target.exists():
+            raise FileExistsError(target)
+        source.rename(target)
         self.profiles.remove(old_profile_name)
         self.profiles.append(new_profile_name)
 
         if self.curr_profile_name.get() == old_profile_name:
+            self.curr_profile_path = target
             self.curr_profile_name.set(new_profile_name)
+            return self._remember_profile(new_profile_name)
+        return True
 
 
 
@@ -148,11 +173,19 @@ class ConfigManager(metaclass=Singleton):
             self.after_profile_change(previous_config)
         self.curr_profile_name.set(profile_name)
 
-    def switch_profile(self, profile_name: str):
+    def switch_profile(self, profile_name: str) -> bool:
         logger.info(f"Switching to profile: {profile_name}")
         self.load_profile(profile_name)
-        with open(DEFAULT_JSON, "w") as f:
-            json.dump({"default": profile_name}, f)
+        return self._remember_profile(profile_name)
+
+    def _remember_profile(self, profile_name: str) -> bool:
+        # The profile is already active even if saving the preference fails.
+        try:
+            self.update_settings(default=profile_name)
+        except OSError:
+            logger.exception("Could not save the selected profile")
+            return False
+        return True
 
     # ------------------------------- BASIC CONFIG ------------------------------- #
 

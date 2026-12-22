@@ -23,6 +23,7 @@ import src.shape_list as shape_list
 from src.config_manager import ConfigManager
 from src.detectors import FaceMesh
 from src.gesture_indicators import GestureIndicators
+from src.localization import Localization
 from src.gui.balloon import Balloon
 from src.gui.dropdown import Dropdown
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame
@@ -32,14 +33,13 @@ HELP_ICON_SIZE = (18, 18)
 DIV_WIDTH = 240
 DEFAULT_TRIGGER_TYPE = "single"
 
-BALLOON_TXT = "Set how prominent your gesture has\nto be in order to trigger the action"
-
 
 class FrameSelectGesture(SafeDisposableFrame):
 
     def __init__(
         self,
         master,
+        localization: Localization,
         **kwargs,
     ):
         super().__init__(master, **kwargs)
@@ -56,36 +56,47 @@ class FrameSelectGesture(SafeDisposableFrame):
             self,
             dropdown_items=shape_list.available_gestures,
             width=DIV_WIDTH,
-            callback=self.dropdown_callback)
+            callback=self.dropdown_callback,
+            localization=localization)
 
         self.help_icon = customtkinter.CTkImage(
             Image.open(resource_path("assets/images/help.png")).resize(HELP_ICON_SIZE),
             size=HELP_ICON_SIZE)
 
         # Divs
-        self.divs = self.create_divs(shape_list.available_actions_keys,
-                                     shape_list.available_gestures_keys)
+        self.divs = self.create_divs(localization)
         self.load_initial_keybinds()
         self.slider_dragging = False
+
+        def refresh():
+            self.shared_dropdown.refresh_labels(self.divs.values())
+            for name, div in self.divs.items():
+                action = shape_list.available_actions[name][1]
+                div["label"].configure(text=localization.text(f"mouse.actions.{action}"))
+                div["tips_label"].configure(text=localization.text("gestures.threshold"))
+                div["subtle_label"].configure(text=localization.text("gestures.subtle"))
+                div["exaggerated_label"].configure(text=localization.text("gestures.exaggerated"))
+
+        localization.subscribe(refresh)
+        refresh()
 
     def set_div_inactive(self, div):
         none_gesture = shape_list.available_gestures_keys[0]
         div["selected_gesture"] = none_gesture
-        div["combobox"].set(none_gesture)
+        div["combobox"].set(self.shared_dropdown.gesture_label(none_gesture))
         div["slider"].grid_remove()
         div["tips_label"].grid_remove()
-        div["subtle_label"].grid_remove()
-        div["slider"].grid_remove()
+        div["scale"].grid_remove()
         div["volume_bar"].grid_remove()
 
     def set_div_active(self, div, gesture_name, thres):
         div["selected_gesture"] = gesture_name
-        div["combobox"].set(gesture_name)
+        div["combobox"].set(self.shared_dropdown.gesture_label(gesture_name))
         div["slider"].set(int(thres * 100))
         div["slider"].configure(state="normal")
 
         div["tips_label"].grid()
-        div["subtle_label"].grid()
+        div["scale"].grid()
         div["slider"].grid()
         div["volume_bar"].grid()
 
@@ -109,16 +120,17 @@ class FrameSelectGesture(SafeDisposableFrame):
             self.shared_dropdown.disable_item(gesture_name)
         self.shared_dropdown.refresh_items()
 
-    def create_divs(self, action_list: list, gesture_list: list):
+    def create_divs(self, localization: Localization):
+        none_gesture = shape_list.available_gestures_keys[0]
         out_dict = {}
 
-        for idx, action_name in enumerate(action_list):
+        for idx, action_name in enumerate(shape_list.available_actions_keys):
             row = idx % (MAX_ROWS + 1)
             column = idx // (MAX_ROWS + 1)
 
             # Action label
             label = customtkinter.CTkLabel(master=self,
-                                           text=action_name,
+                                           text="",
                                            height=175,
                                            width=300,
                                            anchor='nw',
@@ -132,7 +144,7 @@ class FrameSelectGesture(SafeDisposableFrame):
 
             # Combobox
             drop = customtkinter.CTkOptionMenu(master=self,
-                                               values=[gesture_list[0]],
+                                               values=[self.shared_dropdown.gesture_label(none_gesture)],
                                                width=240,
                                                dynamic_resizing=False,
                                                state="disabled")
@@ -147,7 +159,7 @@ class FrameSelectGesture(SafeDisposableFrame):
             tips_label = customtkinter.CTkLabel(master=self,
                                                 image=self.help_icon,
                                                 compound='right',
-                                                text="Gesture size",
+                                                text="",
                                                 text_color="#5E5E5E",
                                                 justify='left')
             tips_label.cget("font").configure(size=12)
@@ -157,7 +169,8 @@ class FrameSelectGesture(SafeDisposableFrame):
                             pady=(62, 10),
                             sticky="nw")
             tips_label.grid_remove()
-            self.shared_info_balloon.register_widget(tips_label, BALLOON_TXT)
+            self.shared_info_balloon.register_widget(
+                tips_label, partial(localization.text, "gestures.hint"))
 
             # Volume bar
             volume_bar = customtkinter.CTkProgressBar(
@@ -193,28 +206,29 @@ class FrameSelectGesture(SafeDisposableFrame):
                         sticky="nw")
             slider.grid_remove()
 
-            # Subtle, Exaggerated
+            scale = customtkinter.CTkFrame(self, width=DIV_WIDTH, height=28,
+                                           fg_color="transparent")
+            scale.grid(row=row, column=column, padx=20, pady=(128, 10), sticky="nw")
+            scale.pack_propagate(False)
+            scale_font = customtkinter.CTkFont(size=11)
             subtle_label = customtkinter.CTkLabel(
-                master=self,
-                text="Subtle\t\t\t   Exaggerated",
-                text_color="#868686",
-                justify=tk.LEFT)
-            subtle_label.cget("font").configure(size=11)
-            subtle_label.grid(row=row,
-                              column=column,
-                              padx=(20, 20),
-                              pady=(128, 10),
-                              sticky="nw")
-            subtle_label.grid_remove()
+                scale, text="", text_color="#868686", font=scale_font)
+            subtle_label.pack(side=tk.LEFT)
+            exaggerated_label = customtkinter.CTkLabel(
+                scale, text="", text_color="#868686", font=scale_font)
+            exaggerated_label.pack(side=tk.RIGHT)
+            scale.grid_remove()
 
             out_dict[action_name] = {
+                "scale": scale,
+                "exaggerated_label": exaggerated_label,
                 "label": label,
                 "combobox": drop,
                 "tips_label": tips_label,
                 "slider": slider,
                 "volume_bar": volume_bar,
                 "subtle_label": subtle_label,
-                "selected_gesture": gesture_list[0],
+                "selected_gesture": none_gesture,
             }
 
         return out_dict
@@ -248,7 +262,7 @@ class FrameSelectGesture(SafeDisposableFrame):
         if div["selected_gesture"] != target_gesture:
             self.shared_dropdown.enable_item(div["selected_gesture"])
         div["selected_gesture"] = target_gesture
-        div["combobox"].set(target_gesture)
+        div["combobox"].set(self.shared_dropdown.gesture_label(target_gesture))
 
         # Set keybind
         target_device, target_action = shape_list.available_actions[caller_name]
@@ -259,7 +273,7 @@ class FrameSelectGesture(SafeDisposableFrame):
             div["slider"].grid()
             div["volume_bar"].grid()
             div["tips_label"].grid()
-            div["subtle_label"].grid()
+            div["scale"].grid()
             thres_value = div["slider"].get() / 100
             ConfigManager().set_temp_mouse_binding(
                 target_gesture,
@@ -274,7 +288,7 @@ class FrameSelectGesture(SafeDisposableFrame):
             div["slider"].grid_remove()
             div["volume_bar"].grid_remove()
             div["tips_label"].grid_remove()
-            div["subtle_label"].grid_remove()
+            div["scale"].grid_remove()
             ConfigManager().remove_temp_mouse_binding(device=target_device,
                                                       action=target_action)
 
@@ -299,7 +313,7 @@ class FrameSelectGesture(SafeDisposableFrame):
 
 class PageSelectGestures(SafeDisposableFrame):
 
-    def __init__(self, master, **kwargs):
+    def __init__(self, master, localization: Localization, **kwargs):
         super().__init__(master, **kwargs)
 
         self.grid_rowconfigure(2, weight=1)
@@ -310,7 +324,7 @@ class PageSelectGestures(SafeDisposableFrame):
 
         # Top label.
         self.top_label = customtkinter.CTkLabel(master=self,
-                                                text="Mouse binding")
+                                                text="")
         self.top_label.cget("font").configure(size=24)
         self.top_label.grid(row=0,
                             column=0,
@@ -320,18 +334,24 @@ class PageSelectGestures(SafeDisposableFrame):
                             columnspan=1)
 
         # Description.
-        des_txt = "Select a facial gesture that you would like to bind to a specific mouse action. Sensitivity allows you to control  the extent to which you need to gesture to trigger the mouse action"
         des_label = customtkinter.CTkLabel(master=self,
-                                           text=des_txt,
-                                           wraplength=300,
-                                           justify=tk.LEFT)  #
+                                           text="",
+                                           wraplength=680,
+                                           justify=tk.LEFT)
         des_label.cget("font").configure(size=14)
         des_label.grid(row=1, column=0, padx=20, pady=10, sticky="nw")
 
         # Inner frame
-        self.inner_frame = FrameSelectGesture(self,
+        self.inner_frame = FrameSelectGesture(self, localization,
                                               logger_name="FrameSelectGesture")
         self.inner_frame.grid(row=2, column=0, padx=5, pady=5, sticky="nw")
+
+        def refresh():
+            self.top_label.configure(text=localization.text("menu.gestures"))
+            des_label.configure(text=localization.text("mouse.description"))
+
+        localization.subscribe(refresh)
+        refresh()
 
     def enter(self):
         super().enter()

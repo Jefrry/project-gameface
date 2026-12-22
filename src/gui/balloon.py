@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from functools import partial
+from typing import Callable, Union
 
 import customtkinter
 from PIL import Image
@@ -22,8 +23,9 @@ BALLOON_SIZE = (305, 80)
 
 class Balloon():
 
-    def __init__(self, master, image_path: str):
+    def __init__(self, master, image_path: str, *, compact: bool = False):
 
+        self.compact = compact
         self.float_window = customtkinter.CTkToplevel(master)
         self.float_window.wm_overrideredirect(True)
         self.float_window.lift()
@@ -55,7 +57,7 @@ class Balloon():
         self.float_window.withdraw()
         self.float_window.group(master)
 
-    def register_widget(self, widget, text: str):
+    def register_widget(self, widget, text: Union[str, Callable[[], str]]):
         if text != "":
             widget.bind("<Enter>", partial(self.show_balloon, widget, text))
             widget.bind("<Leave>", partial(self.hide_balloon, widget))
@@ -63,10 +65,20 @@ class Balloon():
     def show_balloon(self, widget, text, event):
 
         if not self._displayed:
-            self.label.configure(text=text)
+            caption = text() if callable(text) else text
+            width, height = BALLOON_SIZE
+            if self.compact:
+                font = self.label.cget("font")
+                # Leave room for the pointer on the left of the centered text.
+                width = font.measure(caption) + 32
+                height = font.metrics("linespace") + 12
+                self.balloon_image.configure(size=(width, height))
+                self.label.configure(width=width, height=height)
+            self.label.configure(text=caption)
             self._displayed = True
+            y = widget.winfo_rooty() - (0 if self.compact else 10)
             self.float_window.wm_geometry(
-                f"{BALLOON_SIZE[0]}x{BALLOON_SIZE[1]}+{widget.winfo_rootx()+widget.winfo_width()}+{widget.winfo_rooty()-10}"
+                f"{width}x{height}+{widget.winfo_rootx()+widget.winfo_width()}+{y}"
             )
 
             self.float_window.lift()

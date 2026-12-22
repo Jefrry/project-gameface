@@ -24,10 +24,10 @@ from src.utils.paths import resource_path
 from src.config_manager import ConfigManager
 from src.controllers import MouseController
 from src.gui.balloon import Balloon
+from src.localization import Localization
 from src.gui.frames.safe_disposable_frame import SafeDisposableFrame, SafeDisposableScrollableFrame
 
 logger = logging.getLogger("PageCursor")
-MAX_ROWS = 3
 HELP_ICON_SIZE = (18, 18)
 MAX_HOLD_TRIG = 5000
 
@@ -37,11 +37,11 @@ class FrameSelectGesture(SafeDisposableFrame):
     def __init__(
         self,
         master,
+        localization: Localization,
         **kwargs,
     ):
         super().__init__(master, **kwargs)
 
-        self.grid_rowconfigure(MAX_ROWS, weight=1)
         self.grid_columnconfigure(1, weight=1)
         self.slider_dragging = False
         self.help_icon = customtkinter.CTkImage(
@@ -51,27 +51,7 @@ class FrameSelectGesture(SafeDisposableFrame):
         self.shared_info_balloon = Balloon(
             self, image_path=resource_path("assets/images/balloon.png"))
 
-        # Slider divs
-        self.divs = self.create_divs({
-            "Move up": ["spd_up", "", 1, 100],
-            "Move down": ["spd_down", "", 1, 100],
-            "Move right": ["spd_right", "", 1, 100],
-            "Move left": ["spd_left", "", 1, 100],
-            "(Advanced) Smooth pointer": [
-                "pointer_smooth",
-                "Controls the smoothness of the\nmouse cursor. Enables the user\nto reduce jitteriness",
-                1, 100
-            ],
-            "(Advanced) Smooth blendshapes": [
-                "shape_smooth", "Reduces the flickering of the action\ntrigger",
-                1, 100
-            ],
-            "(Advanced) Hold trigger delay(ms)": [
-                "hold_trigger_ms",
-                "Controls how long the user should\nhold a gesture in milliseconds\nfor an action to trigger",
-                1, MAX_HOLD_TRIG
-            ]
-        })
+        self.divs = self.create_divs(localization)
 
         self.load_initial_config()
 
@@ -92,22 +72,31 @@ class FrameSelectGesture(SafeDisposableFrame):
             div["entry_trace_id"] = div["entry_var"].trace(
                 "w", div["entry_trace_fn"])
 
-    def create_divs(self, directions: dict):
+    def create_divs(self, localization: Localization):
         out_dict = {}
-
-        for idx, (show_name, (cfg_name, balloon_text, slider_min,
-                              slider_max)) in enumerate(directions.items()):
-
-            help_image = self.help_icon if balloon_text != "" else None
+        controls = [
+            ("spd_up", 100, None),
+            ("spd_down", 100, None),
+            ("spd_right", 100, None),
+            ("spd_left", 100, None),
+            ("pointer_smooth", 100, "cursor.hints.pointer_smooth"),
+            ("shape_smooth", 100, "cursor.hints.shape_smooth"),
+            ("hold_trigger_ms", MAX_HOLD_TRIG, "cursor.hints.hold_trigger_ms"),
+        ]
+        for idx, (cfg_name, slider_max, hint_key) in enumerate(controls):
+            slider_min = 1
+            help_image = self.help_icon if hint_key else None
             # Label
             label = customtkinter.CTkLabel(master=self,
                                            image=help_image,
                                            compound='right',
-                                           text=show_name,
+                                           text="",
                                            justify=tkinter.LEFT)
             label.cget("font").configure(weight='bold')
-            label.grid(row=idx, column=0, padx=20, pady=(10, 10), sticky="nw")
-            self.shared_info_balloon.register_widget(label, balloon_text)
+            label.grid(row=2 * idx, column=0, padx=20, pady=(4, 2), sticky="w")
+            if hint_key:
+                self.shared_info_balloon.register_widget(
+                    label, partial(localization.text, hint_key))
 
             # Slider
             slider = customtkinter.CTkSlider(master=self,
@@ -122,7 +111,7 @@ class FrameSelectGesture(SafeDisposableFrame):
                         partial(self.slider_mouse_down_callback, cfg_name))
             slider.bind("<ButtonRelease-1>",
                         partial(self.slider_mouse_up_callback, cfg_name))
-            slider.grid(row=idx, column=0, padx=30, pady=(40, 10), sticky="nw")
+            slider.grid(row=2 * idx + 1, column=0, padx=30, pady=(0, 4), sticky="w")
 
             # Number entry
             entry_var = tkinter.StringVar()
@@ -135,11 +124,11 @@ class FrameSelectGesture(SafeDisposableFrame):
                 textvariable=entry_var,
                 #validatecommand=vcmd,
                 width=62)
-            entry.grid(row=idx,
+            entry.grid(row=2 * idx + 1,
                        column=0,
                        padx=(300, 5),
-                       pady=(34, 10),
-                       sticky="nw")
+                       pady=(0, 4),
+                       sticky="w")
 
             out_dict[cfg_name] = {
                 "label": label,
@@ -235,7 +224,7 @@ class FrameSelectGesture(SafeDisposableFrame):
 
 class PageCursor(SafeDisposableScrollableFrame):
 
-    def __init__(self, master, **kwargs):
+    def __init__(self, master, localization: Localization, **kwargs):
         super().__init__(master, **kwargs)
 
         self.grid_rowconfigure(3, weight=1)
@@ -245,7 +234,7 @@ class PageCursor(SafeDisposableScrollableFrame):
 
         # Top label.
         self.top_label = customtkinter.CTkLabel(master=self,
-                                                text="Cursor speed")
+                                                text="")
         self.top_label.cget("font").configure(size=24)
         self.top_label.grid(row=0,
                             column=0,
@@ -255,10 +244,9 @@ class PageCursor(SafeDisposableScrollableFrame):
                             columnspan=1)
 
         # Description.
-        des_txt = "Mouse cursor moves with your head movement. Use this settings to adjust how fast your mouse moves in each direction."
         des_label = customtkinter.CTkLabel(master=self,
-                                           text=des_txt,
-                                           wraplength=300,
+                                           text="",
+                                           wraplength=460,
                                            justify=tkinter.LEFT)
         des_label.cget("font").configure(size=14)
         des_label.grid(row=1, column=0, padx=20, pady=5, sticky="nw")
@@ -270,7 +258,7 @@ class PageCursor(SafeDisposableScrollableFrame):
         
         self.enable_mouse_checkbox = customtkinter.CTkCheckBox(
             master=self,
-            text="Enable mouse movement with gestures",
+            text="",
             variable=self.enable_mouse_var,
             command=self.on_enable_mouse_changed
         )
@@ -278,13 +266,22 @@ class PageCursor(SafeDisposableScrollableFrame):
         self.enable_mouse_checkbox.grid(row=2, column=0, padx=20, pady=10, sticky="nw")
 
         # Inner frame
-        self.inner_frame = FrameSelectGesture(self)
+        self.inner_frame = FrameSelectGesture(self, localization)
         self.inner_frame.grid(row=3, column=0, padx=5, pady=5, sticky="nw")
 
         # Set initial slider state based on checkbox
         # Sliders are disabled when enable_mouse_var is True
         self.inner_frame.set_sliders_enabled(self.enable_mouse_var.get())
 
+        def refresh():
+            self.top_label.configure(text=localization.text("menu.cursor"))
+            des_label.configure(text=localization.text("cursor.description"))
+            self.enable_mouse_checkbox.configure(text=localization.text("cursor.enable"))
+            for name, div in self.inner_frame.divs.items():
+                div["label"].configure(text=localization.text(f"cursor.labels.{name}"))
+
+        localization.subscribe(refresh)
+        refresh()
         self.refresh_scrollbar()
 
     def on_enable_mouse_changed(self):

@@ -15,6 +15,12 @@
 import logging
 import sys
 
+# Windowed PyInstaller builds have no stderr. CustomTkinter can write
+# font warnings there during import, before the UI is initialized.
+log_file = logging.FileHandler("log.txt", mode="w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = log_file.stream
+
 import customtkinter
 
 import src.gui as gui
@@ -24,10 +30,7 @@ from src.task_killer import TaskKiller
 FORMAT = "%(asctime)s %(levelname)s %(name)s: %(funcName)s: %(message)s"
 logging.basicConfig(format=FORMAT,
                     level=logging.INFO,
-                    handlers=[
-                        logging.FileHandler("log.txt", mode='w'),
-                        logging.StreamHandler(sys.stdout)
-                    ])
+                    handlers=[log_file] + ([logging.StreamHandler(sys.stdout)] if sys.stdout else []))
 
 
 class MainApp(gui.MainGui, Pipeline):

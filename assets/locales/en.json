@@ -1,0 +1,117 @@
+{
+  "common": {
+    "delete": "Delete",
+    "close": "Close",
+    "apply": "Apply",
+    "cancel": "Cancel"
+  },
+  "profiles": {
+    "manage": "Manage Profiles",
+    "add": "Add Profile",
+    "title": "User profiles",
+    "description": "Create profiles for different tasks and switch between them from the menu. Press Enter to save a new name.",
+    "rename": "Rename profile",
+    "delete": "Delete profile",
+    "confirm_delete": "Delete profile “{name}” and all its settings?",
+    "invalid": "Use Latin letters, digits, hyphens or underscores for the profile name.",
+    "duplicate": "A profile named “{name}” already exists.",
+    "add_error": "Could not create the profile.",
+    "rename_error": "Could not rename profile “{name}”.",
+    "delete_error": "Could not delete profile “{name}”.",
+    "settings_error": "Profile “{name}” is active, but the choice could not be saved for the next launch.",
+    "load_error": "Could not load profile “{name}”."
+  },
+  "about": {
+    "description": "Project Gameface helps gamers control their mouse cursor using head movement and facial gestures.\n\nOriginally created by Google, this application uses MediaPipe Face Landmark Detection to track facial expressions and translate them into mouse and keyboard actions.",
+    "author": "Author",
+    "name": "Egor Ilin",
+    "website": "Author’s website · {domain}",
+    "technology": "Technology",
+    "details": "MediaPipe Face Landmark Detection API\nMediaPipe BlazeFace Model\nMediaPipe FaceMesh Model\nMediaPipe Blendshape V2 Model"
+  },
+  "home": {
+    "title": "Project Gameface Gesture Settings",
+    "description": "Project Gameface helps gamers control their mouse cursor using their head movement and facial gestures.",
+    "disclaimer": "Disclaimer: Project Gameface is not intended for medical use.",
+    "camera": "Select a camera to track your actions",
+    "cursor": "Adjust how fast the cursor moves in each direction",
+    "gestures": "Assign facial gestures to mouse actions",
+    "keyboard": "Assign facial gestures to keyboard shortcuts"
+  },
+  "menu": {
+    "home": "Home",
+    "camera": "Camera",
+    "cursor": "Cursor speed",
+    "gestures": "Mouse binding",
+    "keyboard": "Keyboard binding",
+    "about": "About"
+  },
+  "camera": {
+    "select": "Select a camera",
+    "device": "Camera {id}",
+    "control": "Face control",
+    "hint": "Use facial gestures to control the mouse and keyboard.",
+    "active": "Face control is active",
+    "paused": "Face control is paused",
+    "missing": "Face not detected",
+    "offline": "Camera unavailable"
+  },
+  "cursor": {
+    "description": "Move your head to move the cursor. Adjust the speed for each direction below.",
+    "enable": "Control the cursor with head movements",
+    "labels": {
+      "spd_up": "Move up",
+      "spd_down": "Move down",
+      "spd_right": "Move right",
+      "spd_left": "Move left",
+      "pointer_smooth": "Advanced · Cursor smoothing",
+      "shape_smooth": "Advanced · Gesture smoothing",
+      "hold_trigger_ms": "Advanced · Hold delay (ms)"
+    },
+    "hints": {
+      "pointer_smooth": "Smooths cursor movement\nto reduce jitter.",
+      "shape_smooth": "Helps keep a held gesture\nfrom cutting in and out.",
+      "hold_trigger_ms": "How long to hold a gesture\nbefore the action triggers."
+    }
+  },
+  "gestures": {
+    "names": {
+      "None": "None",
+      "Open mouth": "Open mouth",
+      "Mouth left": "Mouth left",
+      "Mouth right": "Mouth right",
+      "Roll lower mouth": "Roll lower mouth",
+      "Raise left eyebrow": "Raise left eyebrow",
+      "Lower left eyebrow": "Lower left eyebrow",
+      "Raise right eyebrow": "Raise right eyebrow",
+      "Lower right eyebrow": "Lower right eyebrow",
+      "Eye blink left": "Eye blink left",
+      "Eye blink right": "Eye blink right"
+    },
+    "threshold": "Gesture threshold",
+    "hint": "How pronounced your gesture\nmust be to trigger the action.",
+    "subtle": "Subtle",
+    "exaggerated": "Exaggerated"
+  },
+  "keyboard": {
+    "description": "Click the field and press a key. Choose a gesture and adjust its threshold. Clear the hold checkbox to repeat the key press.",
+    "add": "+ Add binding",
+    "hold": "Hold key while gesture is active",
+    "interval": "Repeat interval (ms)",
+    "waiting": "Press a key",
+    "duplicate": "Key already assigned",
+    "unsupported": "Unsupported key",
+    "invalid_interval": "Enter at least 1 ms"
+  },
+  "mouse": {
+    "description": "Choose a facial gesture for each mouse action. Use the slider to set the gesture threshold.",
+    "actions": {
+      "left": "Mouse left click",
+      "right": "Mouse right click",
+      "middle": "Mouse middle click",
+      "pause": "Mouse pause / unpause",
+      "reset": "Reset cursor to center",
+      "cycle": "Switch focus between monitors"
+    }
+  }
+}

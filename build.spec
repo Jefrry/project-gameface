@@ -47,7 +47,10 @@ app = Analysis(
         *mp_datas,
 
         ('assets', 'assets'),
-        ('configs', 'configs'),
+        # Never ship the developer's local language preference.
+        ('configs/default.json', 'configs'),
+        *((str(path), 'configs/' + path.name)
+          for path in (Path(SPECPATH) / 'configs').iterdir() if path.is_dir()),
 
         # CustomTkinter
         (ctk_root.as_posix(), 'customtkinter'),

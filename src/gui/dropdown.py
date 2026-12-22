@@ -18,11 +18,11 @@ import customtkinter
 from PIL import Image
 
 from src.config_manager import ConfigManager
+from src.localization import Localization
 
 ITEM_HEIGHT = 48
 ICON_SIZE = (68, 48)
 MAX_ROWS = 10
-Y_OFFSET = 30
 
 LIGHT_BLUE = "#FBFBFF"
 
@@ -40,7 +40,9 @@ def mouse_in_widget(mouse_x, mouse_y, widget, expand_x=(0, 0), expand_y=(0, 0)):
 
 class Dropdown():
 
-    def __init__(self, master, dropdown_items: dict, width, callback: callable):
+    def __init__(self, master, dropdown_items: dict, width, callback: callable,
+                 localization: Localization):
+        self.localization = localization
         self.master_toplevel = master.winfo_toplevel()
 
         self.float_window = customtkinter.CTkToplevel(master)
@@ -81,7 +83,7 @@ class Dropdown():
             row_btn = customtkinter.CTkButton(master=master,
                                               width=width,
                                               height=ITEM_HEIGHT,
-                                              text=gesture,
+                                              text=self.gesture_label(gesture),
                                               border_width=0,
                                               corner_radius=0,
                                               image=image,
@@ -102,9 +104,21 @@ class Dropdown():
 
         return divs
 
+    def gesture_label(self, gesture: str) -> str:
+        return self.localization.text(f"gestures.names.{gesture}")
+
+    def refresh_labels(self, rows):
+        for gesture, item in self.divs.items():
+            item["button"].configure(text=self.gesture_label(gesture))
+        for row in rows:
+            row["combobox"].set(self.gesture_label(row["selected_gesture"]))
+
     def mouse_release(self, event):
         """Release mouse and trigger button
         """
+
+        if not self._displayed:
+            return
 
         # Check if release which button
         for gesture, div in self.divs.items():
@@ -119,10 +133,10 @@ class Dropdown():
         return
 
     def mouse_motion(self, event):
-        if not mouse_in_widget(event.x_root,
-                               event.y_root,
-                               self.float_window,
-                               expand_y=(Y_OFFSET, 0)):
+        if not self._displayed:
+            return
+        if not mouse_in_widget(event.x_root, event.y_root, self.float_window,
+                               expand_x=self.expand_x, expand_y=self.expand_y):
             self.hide_dropdown()
             return
 
@@ -179,8 +193,27 @@ class Dropdown():
 
             self.refresh_items()
 
+            # Keep the full list reachable without covering the pressed field.
+            self.float_window.update_idletasks()
+            window = self.master_toplevel
+            right = window.winfo_rootx() + window.winfo_width()
+            bottom = window.winfo_rooty() + window.winfo_height()
+            width = self.float_window.winfo_reqwidth()
+            height = self.float_window.winfo_reqheight()
             draw_x = widget.winfo_rootx()
-            draw_y = widget.winfo_rooty() + Y_OFFSET
+            draw_y = widget.winfo_rooty() + widget.winfo_height()
+            # Allow diagonal drags from anywhere in the field to any row.
+            self.expand_x = (0, 0)
+            self.expand_y = (widget.winfo_height(), 0)
+            if draw_y + height > bottom:
+                self.expand_y = (0, 0)
+                draw_y = max(window.winfo_rooty(), bottom - height)
+                if draw_x + widget.winfo_width() + width <= right:
+                    draw_x += widget.winfo_width()
+                    self.expand_x = (widget.winfo_width(), 0)
+                else:
+                    draw_x -= width
+                    self.expand_x = (0, widget.winfo_width())
 
             self.float_window.wm_geometry(f"+{draw_x}+{draw_y}")
             self.float_window.deiconify()

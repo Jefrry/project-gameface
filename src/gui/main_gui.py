@@ -21,6 +21,7 @@ from PIL import Image
 import src.gui.frames as frames
 import src.gui.pages as pages
 from src.config_manager import ConfigManager
+from src.localization import Localization
 from src.controllers import MouseController
 
 from src.utils.paths import resource_path
@@ -37,6 +38,7 @@ class MainGui():
         logger.info("Init MainGui")
         super().__init__()
         self.tk_root = tk_root
+        self.localization = Localization(ConfigManager())
 
         self.tk_root.geometry("1024x658")
         self.tk_root.title(f"Project Gameface {ConfigManager().version}")
@@ -49,6 +51,7 @@ class MainGui():
         # Create menu frame and assign callbacks
         self.frame_menu = frames.FrameMenu(self.tk_root,
                                            self.root_function_callback,
+                                           localization=self.localization,
                                            height=360,
                                            width=260,
                                            logger_name="frame_menu")
@@ -63,6 +66,7 @@ class MainGui():
         # Create Preview frame
         self.frame_preview = frames.FrameCamPreview(self.tk_root,
                                                     self.cam_preview_callback,
+                                                    localization=self.localization,
                                                     logger_name="frame_preview")
         self.frame_preview.grid(row=1,
                                 column=0,
@@ -76,31 +80,37 @@ class MainGui():
         self.pages = {
             "page_home":
                 pages.PageHome(master=self.tk_root,
+                               localization=self.localization,
                                logger_name="page_home",
                                root_callback=self.root_function_callback),
             "page_camera":
                 pages.PageSelectCamera(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_camera",
                 ),
             "page_cursor":
                 pages.PageCursor(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_cursor",
                 ),
             "page_gestures":
                 pages.PageSelectGestures(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_gestures",
                 ),
             "page_keyboard":
                 pages.PageKeyboard(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_keyboard",
                 ),
             "page_about":
                 pages.PageAbout(
                     master=self.tk_root,
+                    localization=self.localization,
                     logger_name="page_about",
                 )
         }
@@ -130,9 +140,11 @@ class MainGui():
 
         # Profile UI
         self.frame_profile_switcher = frames.FrameProfileSwitcher(
-            self.tk_root, main_gui_callback=self.root_function_callback)
+            self.tk_root, main_gui_callback=self.root_function_callback,
+            localization=self.localization)
         self.frame_profile_editor = frames.FrameProfileEditor(
-            self.tk_root, main_gui_callback=self.root_function_callback)
+            self.tk_root, main_gui_callback=self.root_function_callback,
+            localization=self.localization)
 
     def root_function_callback(self, function_name, args: dict = {}, **kwargs):
         logger.info(f"root_function_callback {function_name} with {args}")
@@ -140,7 +152,6 @@ class MainGui():
         # Basic page navigate
         if function_name == "change_page":
             self.change_page(args["target"])
-            self.frame_menu.set_tab_active(tab_name=args["target"])
 
         # Profiles
         elif function_name == "show_profile_switcher":
@@ -177,6 +188,7 @@ class MainGui():
                 page.grid()
                 self.pages[target_page_name].enter()
                 self.curr_page_name = target_page_name
+                self.frame_menu.set_tab_active(target_page_name)
 
             else:
                 page.grid_remove()
