@@ -63,7 +63,8 @@ class ImportItem:
 
 def _legacy_source(folder: Path):
     try:
-        candidates = [folder / "_internal" / "configs", folder / "configs"]
+        # A build unpacked over an older one may still contain bundled examples.
+        candidates = [folder / "configs", folder / "_internal" / "configs"]
         if folder.name.casefold() == "configs":
             candidates.insert(0, folder)
         for directory in candidates:

@@ -135,9 +135,7 @@ class ItemProfileEditor(SafeDisposableScrollableFrame):
         # Check if folders same as divs
         name_list = [div["profile_name"] for _, div in self.divs.items()]
 
-        
-
-        if set(ConfigManager().list_profile()) == set(name_list):
+        if ConfigManager().list_profile() == name_list:
             return
         logger.info("Profile directory changed, reload...")
 

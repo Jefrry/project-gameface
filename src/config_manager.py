@@ -109,7 +109,7 @@ class ConfigManager(metaclass=Singleton):
             yield name
 
     def list_profile(self) -> list:
-        return sorted(self.profile_ids)
+        return sorted(self.profile_ids, key=lambda name: (name != "default", name))
 
     def import_profiles(self, folder: Path):
         def import_and_refresh():

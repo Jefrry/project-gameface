@@ -20,7 +20,9 @@ own changes. A fresh download only contains the original settings.
    one `default` profile. There is no import prompt.
 2. Open the profile menu and choose **Manage Profiles** → **Import profiles**.
    Select the old unpacked folder containing `run_app.exe` or select its
-   `_internal/configs` or `configs` folder directly. Import leaves the source intact.
+   `_internal/configs` or `configs` folder directly. When both contain profiles,
+   selecting the build folder uses `configs` next to `run_app.exe`. To import
+   the other set, select `_internal/configs` directly. Import leaves the source intact.
 3. Check the report for the active profile, final names and reasons for any
    skipped profiles. If `default` has different settings, the imported copy
    gets the first free name such as `default (2)`. Repeating the import skips
@@ -37,7 +39,7 @@ open it with a newer build. You do not need to import again.
 
 #### Restore a profile backup
 
-1. Choose **Manage Profiles** → **Open data folder**. If the file manager
+1. Choose **Manage Profiles** → **Open profiles folder**. If the file manager
    fails to open, use the path in the message. If Gameface cannot start,
    check the usual location, `%LOCALAPPDATA%\ProjectGameface`.
 2. Close **all** Gameface instances. Copy the entire data folder to a safe
@@ -73,7 +75,7 @@ pip install -r requirements.txt
 
 ### Configs
 The paths below describe the factory template for new profiles. To find
-your saved settings, use **Manage Profiles** → **Open data folder**.
+your saved settings, use **Manage Profiles** → **Open profiles folder**.
 
 #### Basic config
 `configs/default/cursor.json`

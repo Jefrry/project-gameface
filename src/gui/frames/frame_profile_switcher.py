@@ -182,7 +182,7 @@ class ItemProfileSwitcher(SafeDisposableFrame):
         name_list = [div["profile_name"] for div in self.divs.values()
                      if div["profile_name"] is not None]
 
-        if set(ConfigManager().list_profile()) == set(name_list):
+        if ConfigManager().list_profile() == name_list:
             return
         logger.info(
             f"Profile directory changed {ConfigManager().list_profile()} != {name_list}, reload..."
