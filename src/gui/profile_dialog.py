@@ -1,4 +1,7 @@
 import logging
+import os
+import subprocess
+import sys
 from pathlib import Path
 from tkinter import filedialog, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
@@ -110,6 +113,38 @@ class ImportReport(simpledialog.Dialog):
     def buttonbox(self):
         ttk.Button(self, text=self.text("common.close"), command=self.cancel).pack(pady=8)
         self.bind("<Escape>", self.cancel)
+
+
+def open_data_folder(parent, localization: Localization):
+    root = ConfigManager().storage.root
+
+    def show_error():
+        message = localization.text("profiles.open_folder_error").format(path=root)
+        _ProfilePrompt(parent, localization, message, None)
+
+    try:
+        if not root.is_dir():
+            show_error()
+            return
+        if sys.platform == "win32":
+            os.startfile(root)
+            return
+        command = "open" if sys.platform == "darwin" else "xdg-open"
+        process = subprocess.Popen([command, root])
+    except OSError:
+        logging.exception("Could not open data folder")
+        show_error()
+        return
+
+    # Some file managers keep the launcher running until the window closes.
+    def check_result():
+        status = process.poll()
+        if status is None:
+            parent.after(250, check_result)
+        elif status != 0:
+            show_error()
+
+    check_result()
 
 
 def import_profiles(parent, localization):

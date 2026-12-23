@@ -34,6 +34,8 @@
     "create_factory": "Create profile with factory settings",
     "manage": "Manage Profiles",
     "add": "Add Profile",
+    "open_folder": "Open data folder",
+    "open_folder_error": "Could not open the data folder. Open this path manually in your file manager:\n\n{path}",
     "title": "User profiles",
     "description": "Create profiles for different tasks and switch between them from the menu. Press Enter to save a new name.",
     "rename": "Rename profile",

@@ -24,7 +24,8 @@ from src.utils.paths import resource_path
 
 from src.config_manager import ConfigManager, SaveCancelled
 from src.gui.balloon import Balloon
-from src.gui.profile_dialog import ProfileDialog, add_profile, import_profiles, switch_profile
+from src.gui.profile_dialog import (ProfileDialog, add_profile, import_profiles,
+                                    open_data_folder, switch_profile)
 from src.localization import Localization
 from src.gui.frames.safe_disposable_frame import SafeDisposableScrollableFrame
 from src.task_killer import TaskKiller
@@ -445,13 +446,18 @@ class FrameProfileEditor():
         import_button = customtkinter.CTkButton(
             self.float_window, text="", fg_color="white", text_color=DARK_BLUE,
             command=self.import_button_callback)
-        import_button.grid(row=4, column=0, padx=15, pady=(0, 10), sticky="ew")
+        import_button.grid(row=4, column=0, padx=15, sticky="ew")
+        folder_button = customtkinter.CTkButton(
+            self.float_window, text="", fg_color="white", text_color=DARK_BLUE,
+            command=partial(open_data_folder, self.float_window, localization))
+        folder_button.grid(row=5, column=0, padx=15, pady=(0, 10), sticky="ew")
 
         def refresh():
             top_label.configure(text=localization.text("profiles.title"))
             des_label.configure(text=localization.text("profiles.description"))
             add_button.configure(text=localization.text("profiles.add"))
             import_button.configure(text=localization.text("import.title"))
+            folder_button.configure(text=localization.text("profiles.open_folder"))
 
         localization.subscribe(refresh)
         refresh()
