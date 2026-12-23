@@ -7,7 +7,53 @@ Project Gameface helps gamers control their mouse cursor using head movement and
 ## Windows guide
 ### Download
 1. Download the program from the [Release section](https://github.com/Jefrry/project-gameface/releases).
-2. Run `run_app.exe`.
+2. Extract the ZIP into a new folder and run `run_app.exe`. If you used Gameface before, follow [Moving your profiles](#moving-your-profiles).
+
+### Moving your profiles
+
+**Keep your old Gameface folder until you have checked the transfer.** If the old
+build stored your profiles inside its own folder (releases 0.3.34, 0.4.0, 0.5.0
+and 0.6.1), import them once. Use the folder you played with so you get your
+own changes. A fresh download only contains the original settings.
+
+1. Close the old build. Open the new one. On a fresh install you will see
+   one `default` profile. There is no import prompt.
+2. Open the profile menu and choose **Manage Profiles** → **Import profiles**.
+   Select the old unpacked folder containing `run_app.exe` or select its
+   `_internal/configs` or `configs` folder directly. Import leaves the source intact.
+3. Check the report for the active profile, final names and reasons for any
+   skipped profiles. If `default` has different settings, the imported copy
+   gets the first free name such as `default (2)`. Repeating the import skips
+   identical copies. If the old active profile could not be imported, your
+   current selection stays active. The interface language stays the same.
+4. Restart Gameface. Check the active profile, cursor speed and both mouse
+   and keyboard bindings before removing the old folder.
+
+**Later updates.** Close Gameface and replace the application folder. Builds
+that use the user data folder share profiles and language settings for the
+same account, including development builds. Gameface updates older data
+formats automatically at startup. If a build reports a newer data format,
+open it with a newer build. You do not need to import again.
+
+#### Restore a profile backup
+
+1. Choose **Manage Profiles** → **Open data folder**. If the file manager
+   fails to open, use the path in the message. If Gameface cannot start,
+   check the usual location, `%LOCALAPPDATA%\ProjectGameface`.
+2. Close **all** Gameface instances. Copy the entire data folder to a safe
+   location outside it before changing anything.
+3. In `backups`, choose a ZIP from before the change. Gameface keeps the
+   five latest successful backups, taken before imports and each data format
+   upgrade step. The filename gives the date and time in UTC.
+4. Extract the ZIP into an empty folder. Check that it contains
+   `settings.json` and either `profiles_by_id` or, for older backups, `profiles`.
+   If either part is missing, stop and choose a complete backup.
+5. Move the current `settings.json` and any `profiles_by_id` and `profiles`
+   folders out of the data folder. Leave `backups` in place. Copy the settings
+   file and the matching profile folder **from the same archive** into the
+   data folder without merging or renaming them.
+6. Restart Gameface and verify the language, active profile, cursor settings
+   and gesture bindings. Older formats will be upgraded again.
 
 ### Python application
 **Environment**
@@ -26,6 +72,9 @@ pip install -r requirements.txt
     ```
 
 ### Configs
+The paths below describe the factory template for new profiles. To find
+your saved settings, use **Manage Profiles** → **Open data folder**.
+
 #### Basic config
 `configs/default/cursor.json`
 
@@ -60,13 +109,6 @@ gesture_name: [device_name, action_name, threshold, trigger_type]
 | action_name  | For mouse: "left", "right", "middle". For keyboard: key value (e.g., "w").                |
 | threshold    | Trigger threshold from 0.0 to 1.0.                                                        |
 | trigger_type | "single" for a single trigger, "hold" for ongoing action.                                 |
-
-#### Restore a profile backup
-
-1. Open your ProjectGameface user data folder (usually `%LOCALAPPDATA%\ProjectGameface` in File Explorer). The `backups` folder holds the five latest ZIP archives, dated in UTC.
-2. Close all Gameface instances. Copy the entire user data folder somewhere safe.
-3. Extract one archive into an empty folder. Move the current `settings.json` and `profiles_by_id` out of the user data folder. Copy both items from the same extracted backup into their place. Keep `backups` intact.
-4. Restart Gameface and check the language, active profile, cursor settings and gesture bindings.
 
 ### Build
 ```
