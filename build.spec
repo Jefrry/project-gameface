@@ -1,9 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from pathlib import Path
-
 import mediapipe
-import customtkinter
 from PyInstaller.utils.hooks import (
     collect_submodules,
     collect_dynamic_libs,
@@ -11,12 +8,6 @@ from PyInstaller.utils.hooks import (
 )
 
 block_cipher = None
-
-# -------------------------------------------------
-# CustomTkinter paths
-# -------------------------------------------------
-ctk_init = Path(customtkinter.__file__)
-ctk_root = ctk_init.parent
 
 # -------------------------------------------------
 # MediaPipe: critical collections
@@ -47,13 +38,13 @@ app = Analysis(
         *mp_datas,
 
         ('assets', 'assets'),
-        # Never ship the developer's local language preference.
-        ('configs/default.json', 'configs'),
-        *((str(path), 'configs/' + path.name)
-          for path in (Path(SPECPATH) / 'configs').iterdir() if path.is_dir()),
+        # Only the factory profile belongs in the release.
+        ('configs/default/cursor.json', 'configs/default'),
+        ('configs/default/mouse_bindings.json', 'configs/default'),
+        ('configs/default/keyboard_bindings.json', 'configs/default'),
 
         # CustomTkinter
-        (ctk_root.as_posix(), 'customtkinter'),
+        *collect_data_files('customtkinter'),
     ],
     hiddenimports=[
         *mp_hiddenimports,

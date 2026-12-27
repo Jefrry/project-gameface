@@ -36,17 +36,19 @@ jobs:
       - name: Build Windows x64 onedir application
         run: python -m PyInstaller --clean --noconfirm build.spec
 
-      - name: Verify the onedir build
+      - name: Package and verify the Windows x64 release
         run: |
-          if (!(Test-Path -PathType Leaf dist/project_gameface/run_app.exe) -or
-              !(Test-Path -PathType Container dist/project_gameface/_internal)) {
-            throw 'PyInstaller must produce run_app.exe and _internal in dist/project_gameface.'
-          }
+          $assets = git -c core.quotepath=false ls-tree -r --name-only HEAD assets/
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assets | Set-Content -Encoding utf8 dist/release-assets.txt
+          python .github/scripts/release_archive.py build dist/project_gameface dist/release --assets-list dist/release-assets.txt
 
-      - name: Upload the Windows x64 build
+      - name: Upload the verified Windows x64 release assets
         uses: actions/upload-artifact@v4
         with:
-          name: project-gameface-windows-x64-${{ steps.metadata.outputs.tag }}
-          path: dist/project_gameface/
+          name: project-gameface-windows-x64-${{ steps.metadata.outputs.tag }}-${{ steps.metadata.outputs.commit }}
+          path: |
+            dist/release/project-gameface-windows-x64.zip
+            dist/release/project-gameface-windows-x64.zip.sha256
           if-no-files-found: error
-          include-hidden-files: true
+          compression-level: 0
