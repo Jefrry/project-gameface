@@ -1,0 +1,52 @@
+name: Release build (Windows x64)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.9.13 x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9.13'
+          architecture: x64
+
+      - name: Validate release ref and resolve version
+        id: metadata
+        run: python .github/scripts/release_metadata.py
+
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build Windows x64 onedir application
+        run: python -m PyInstaller --clean --noconfirm build.spec
+
+      - name: Verify the onedir build
+        run: |
+          if (!(Test-Path -PathType Leaf dist/project_gameface/run_app.exe) -or
+              !(Test-Path -PathType Container dist/project_gameface/_internal)) {
+            throw 'PyInstaller must produce run_app.exe and _internal in dist/project_gameface.'
+          }
+
+      - name: Upload the Windows x64 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-gameface-windows-x64-${{ steps.metadata.outputs.tag }}
+          path: dist/project_gameface/
+          if-no-files-found: error
+          include-hidden-files: true
