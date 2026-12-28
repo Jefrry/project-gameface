@@ -79,7 +79,7 @@ class ConfigManager(metaclass=Singleton):
         if not self.is_started:
             logger.info("Start ConfigManager singleton")
             try:
-                self.load_profile(self.settings["default"])
+                self.load_profile(self.settings.get("default", BACKUP_PROFILE.name))
             except Exception as e:
                 logging.error(e)
                 logging.error(

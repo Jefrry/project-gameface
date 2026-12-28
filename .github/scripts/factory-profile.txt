@@ -1,0 +1,3 @@
+configs/default/cursor.json
+configs/default/keyboard_bindings.json
+configs/default/mouse_bindings.json

@@ -1,0 +1,126 @@
+name: Release build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.metadata.outputs.tag }}
+      commit: ${{ steps.metadata.outputs.commit }}
+      matrix: ${{ steps.targets.outputs.matrix }}
+
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate release ref and resolve version
+        id: metadata
+        run: python3 .github/scripts/release_metadata.py
+
+      - name: Define the required release targets
+        id: targets
+        run: python3 .github/scripts/release_targets.py
+
+  build:
+    needs: prepare
+    name: Build (${{ matrix.platform }} ${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python_version }}
+          architecture: ${{ matrix.architecture }}
+
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build, package, and verify Windows x64
+        if: matrix.platform == 'windows' && matrix.architecture == 'x64'
+        shell: pwsh
+        run: |
+          python -m PyInstaller --clean --noconfirm build.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assets = git -c core.quotepath=false ls-tree -r --name-only HEAD assets/
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assets | Set-Content -Encoding utf8 dist/release-assets.txt
+          python .github/scripts/release_archive.py build dist/project_gameface dist/release --assets-list dist/release-assets.txt --bundle-manifest dist/windows-bundle-files.txt
+
+      - name: Record the build version and source commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          if [[ ! -f "dist/release/$ARCHIVE" || ! -f "dist/release/$ARCHIVE.sha256" ]]; then
+            echo "::error::Missing verified archive or checksum for $ARCHIVE"
+            exit 1
+          fi
+          printf '%s\n' "$RELEASE_TAG" "$BUILD_COMMIT" > dist/release/build-info.txt
+
+      - name: Upload the verified target assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}
+          path: |
+            dist/release/${{ matrix.archive }}
+            dist/release/${{ matrix.archive }}.sha256
+            dist/release/build-info.txt
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  draft-release:
+    needs: [prepare, build]
+    if: github.repository == 'Jefrry/project-gameface' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Keep every change to a draft inside the same tag-scoped job.
+    concurrency:
+      group: release-draft-${{ needs.prepare.outputs.tag }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Check out the build commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download the verified release assets
+        uses: actions/download-artifact@v5
+        with:
+          pattern: 'project-gameface-*.zip-*'
+          path: release-assets
+          merge-multiple: false
+
+      - name: Prepare or refresh the GitHub release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SETTINGS_TOKEN: ${{ secrets.RELEASE_SETTINGS_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: python3 .github/scripts/release_draft.py "$RELEASE_TAG" "$BUILD_COMMIT" release-assets

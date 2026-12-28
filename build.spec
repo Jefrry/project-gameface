@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import mediapipe
-import customtkinter
 from PyInstaller.utils.hooks import (
     collect_submodules,
     collect_dynamic_libs,
@@ -11,12 +10,7 @@ from PyInstaller.utils.hooks import (
 )
 
 block_cipher = None
-
-# -------------------------------------------------
-# CustomTkinter paths
-# -------------------------------------------------
-ctk_init = Path(customtkinter.__file__)
-ctk_root = ctk_init.parent
+factory_profile = (Path(SPECPATH) / '.github/scripts/factory-profile.txt').read_text(encoding='utf-8').splitlines()
 
 # -------------------------------------------------
 # MediaPipe: critical collections
@@ -47,13 +41,11 @@ app = Analysis(
         *mp_datas,
 
         ('assets', 'assets'),
-        # Never ship the developer's local language preference.
-        ('configs/default.json', 'configs'),
-        *((str(path), 'configs/' + path.name)
-          for path in (Path(SPECPATH) / 'configs').iterdir() if path.is_dir()),
+        # Only the factory profile belongs in the release.
+        *((source, Path(source).parent.as_posix()) for source in factory_profile),
 
         # CustomTkinter
-        (ctk_root.as_posix(), 'customtkinter'),
+        *collect_data_files('customtkinter'),
     ],
     hiddenimports=[
         *mp_hiddenimports,
@@ -111,3 +103,11 @@ coll = COLLECT(
     upx_exclude=[],
     name='project_gameface',
 )
+
+# Use the planned COLLECT entries so files added to the output directory are excluded.
+bundle_paths = sorted(
+    (Path(destination) if kind in {'EXECUTABLE', 'PKG'} else Path(coll.contents_directory) / destination).as_posix()
+    for destination, _, kind in coll.toc
+    if kind != 'DEPENDENCY'
+)
+(Path(DISTPATH) / 'windows-bundle-files.txt').write_text('\n'.join(bundle_paths) + '\n', encoding='utf-8')
