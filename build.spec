@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from pathlib import Path
+
 import mediapipe
 from PyInstaller.utils.hooks import (
     collect_submodules,
@@ -8,6 +10,7 @@ from PyInstaller.utils.hooks import (
 )
 
 block_cipher = None
+factory_profile = (Path(SPECPATH) / '.github/scripts/factory-profile.txt').read_text(encoding='utf-8').splitlines()
 
 # -------------------------------------------------
 # MediaPipe: critical collections
@@ -39,9 +42,7 @@ app = Analysis(
 
         ('assets', 'assets'),
         # Only the factory profile belongs in the release.
-        ('configs/default/cursor.json', 'configs/default'),
-        ('configs/default/mouse_bindings.json', 'configs/default'),
-        ('configs/default/keyboard_bindings.json', 'configs/default'),
+        *((source, Path(source).parent.as_posix()) for source in factory_profile),
 
         # CustomTkinter
         *collect_data_files('customtkinter'),
@@ -102,3 +103,11 @@ coll = COLLECT(
     upx_exclude=[],
     name='project_gameface',
 )
+
+# Use the planned COLLECT entries so files added to the output directory are excluded.
+bundle_paths = sorted(
+    (Path(destination) if kind in {'EXECUTABLE', 'PKG'} else Path(coll.contents_directory) / destination).as_posix()
+    for destination, _, kind in coll.toc
+    if kind != 'DEPENDENCY'
+)
+(Path(DISTPATH) / 'windows-bundle-files.txt').write_text('\n'.join(bundle_paths) + '\n', encoding='utf-8')

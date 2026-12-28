@@ -1,9 +1,7 @@
 from pathlib import Path
 from typing import Sequence
-from zipfile import BadZipFile, ZipFile
-import zlib
 
-from release_archive import ARCHIVE_NAME, verify_checksum, verify_release
+from release_archive import ARCHIVE_NAME, checked_zip, verify_checksum, verify_release
 from release_targets import RELEASE_TARGETS, ReleaseTarget, required_archive_names
 
 
@@ -25,15 +23,9 @@ def verify_artifact(archive: Path) -> None:
         return
 
     # Other target jobs must verify their own application layout before uploading.
-    try:
-        with ZipFile(archive) as bundle:
-            if not any(entry.file_size for entry in bundle.infolist() if not entry.is_dir()):
-                raise ValueError(f"Empty release archive: {archive}")
-            damaged = bundle.testzip()
-            if damaged is not None:
-                raise ValueError(f"Damaged archive member in {archive}: {damaged}")
-    except (BadZipFile, NotImplementedError, RuntimeError, zlib.error) as error:
-        raise ValueError(f"Cannot read {archive}: {error}") from error
+    with checked_zip(archive) as bundle:
+        if not any(entry.file_size for entry in bundle.infolist() if not entry.is_dir()):
+            raise ValueError(f"Empty release archive: {archive}")
     verify_checksum(archive)
 
 

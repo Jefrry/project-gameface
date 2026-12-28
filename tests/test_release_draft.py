@@ -26,6 +26,7 @@ REF = f"refs/tags/{TAG}"
 URL = f"https://github.com/{REPO}/releases/tag/untagged-fixture"
 RELEASES = f"repos/{REPO}/releases"
 RELEASE_ID = 42
+SETTINGS_TOKEN = "test-settings-token"
 
 
 class ReleaseDraftTest(unittest.TestCase):
@@ -55,6 +56,8 @@ class ReleaseDraftTest(unittest.TestCase):
         self.truncated_asset = None
         self.before_asset_list = None
         self.after_asset_delete = None
+        self.before_asset_delete = None
+        self.immutable_releases = True
 
     def add_asset(self, name, data, state="uploaded"):
         asset_id = self.next_asset_id
@@ -79,7 +82,13 @@ class ReleaseDraftTest(unittest.TestCase):
         args = command[1:]
         self.assertEqual(command[0], "gh")
         stdout = ""
-        if args == ["api", f"{RELEASES}?per_page=100", "--paginate", "--slurp"]:
+        if args == ["api", f"repos/{REPO}/immutable-releases"]:
+            self.assertEqual(_kwargs["env"]["GH_TOKEN"], SETTINGS_TOKEN)
+            self.assertNotIn("RELEASE_SETTINGS_TOKEN", _kwargs["env"])
+            if not self.immutable_releases:
+                raise subprocess.CalledProcessError(1, command, stderr="Not Found (HTTP 404)")
+            stdout = json.dumps({"enabled": True})
+        elif args == ["api", f"{RELEASES}?per_page=100", "--paginate", "--slurp"]:
             stdout = json.dumps(self.releases)
         elif args == ["api", f"repos/{REPO}/git/matching-refs/tags/{TAG}"]:
             stdout = json.dumps(self.refs)
@@ -109,6 +118,10 @@ class ReleaseDraftTest(unittest.TestCase):
             stdout = json.dumps([[asset for asset, _ in self.assets.values()]])
         elif args[0] == "api" and args[1].startswith(f"{RELEASES}/assets/"):
             self.assertEqual(args[2:], ["--method", "DELETE"])
+            if self.before_asset_delete:
+                self.before_asset_delete()
+            if self.immutable_releases and not self.releases[-1][0]["draft"]:
+                raise subprocess.CalledProcessError(1, command, stderr="Release is immutable")
             asset, _ = self.assets.pop(int(args[1].rsplit("/", 1)[-1]))
             self.writes.append(f"delete {asset['name']}")
             if self.after_asset_delete:
@@ -134,10 +147,10 @@ class ReleaseDraftTest(unittest.TestCase):
             self.fail(f"Unexpected GitHub command: {command}")
         return subprocess.CompletedProcess(command, 0, stdout, "")
 
-    def run_draft(self, assets=None):
+    def run_draft(self, assets=None, settings_token=SETTINGS_TOKEN):
         argv = [str(SCRIPT), TAG, COMMIT, str(assets or self.archive.parent)]
         with patch.object(sys, "argv", argv), patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
-            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary)), patch(
+            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary), RELEASE_SETTINGS_TOKEN=settings_token), patch(
                 "subprocess.run", side_effect=self.github
             ):
                 runpy.run_path(str(SCRIPT), run_name="__main__")
@@ -153,6 +166,21 @@ class ReleaseDraftTest(unittest.TestCase):
     def test_refuses_published_release_on_any_page(self):
         self.releases = [[{"tag_name": "v1.0.0", "draft": False}], [{"tag_name": TAG, "draft": False}]]
         self.assert_rejected()
+
+    def test_refuses_to_mutate_if_immutable_releases_are_disabled(self):
+        self.immutable_releases = False
+
+        self.assert_rejected()
+        self.assertEqual(self.refs, [])
+        self.assertEqual(self.releases, [[]])
+
+    def test_refuses_to_mutate_without_the_settings_token(self):
+        self.existing_draft()
+        with self.assertRaises(SystemExit) as failure:
+            self.run_draft(settings_token="")
+
+        self.assertEqual(failure.exception.code, 1)
+        self.assertEqual(self.writes, [])
 
     def test_reuses_draft_and_preserves_owner_notes(self):
         draft = self.existing_draft()
@@ -193,6 +221,18 @@ class ReleaseDraftTest(unittest.TestCase):
         self.assertEqual(failure.exception.code, 1)
         self.assertEqual(self.uploaded, {self.archive.name: b"old zip"})
         self.assertEqual(self.summary.read_text(encoding="utf-8"), "")
+
+    def test_github_blocks_delete_if_owner_publishes_after_the_draft_check(self):
+        draft = self.existing_draft()
+        original_assets = self.uploaded
+
+        def publish_draft():
+            draft["draft"] = False
+
+        self.before_asset_delete = publish_draft
+        self.assert_rejected()
+        self.assertFalse(draft["draft"])
+        self.assertEqual(self.uploaded, original_assets)
 
     def test_draft_job_serializes_release_mutations_by_tag(self):
         self.assertRegex(

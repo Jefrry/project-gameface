@@ -49,6 +49,8 @@ class ReleaseArchiveTest(unittest.TestCase):
         self.archive = self.output / ARCHIVE_NAME
         self.checksum = self.archive.with_suffix(".zip.sha256")
         self.assets_list = root / "assets.txt"
+        self.bundle_manifest = root / "windows-bundle-files.txt"
+        self.bundle_manifest.write_text("\n".join(BUILD_FILES), encoding="utf-8")
         assets = [name.removeprefix("_internal/") for name in BUILD_FILES if name.startswith("_internal/assets/")]
         self.assets_list.write_text("\n".join(assets), encoding="utf-8-sig")
         for name in BUILD_FILES:
@@ -67,7 +69,10 @@ class ReleaseArchiveTest(unittest.TestCase):
         )
 
     def build_release(self):
-        return self.run_archive("build", self.build, self.output, "--assets-list", self.assets_list)
+        return self.run_archive(
+            "build", self.build, self.output,
+            "--assets-list", self.assets_list, "--bundle-manifest", self.bundle_manifest,
+        )
 
     def assert_rejected(self, result: subprocess.CompletedProcess, reason: str):
         self.assertNotEqual(result.returncode, 0)
@@ -113,12 +118,21 @@ class ReleaseArchiveTest(unittest.TestCase):
             "_internal/assets/benchmarks/results.csv",
             "_internal/assets/private_notes.txt",
             "_internal/assets/profile_1/cursor.json",
+            "_internal/local-notes.txt",
+            "_internal/mediapipe/local-notes.txt",
         ):
             with self.subTest(name=name):
                 self.write_build_file(name)
                 self.assert_rejected(self.build_release(), name)
                 self.assertFalse(self.archive.exists())
                 (self.build / name).unlink()
+
+    def test_requires_dependencies_listed_in_the_pyinstaller_manifest(self):
+        dependency = "_internal/runtime-support.dll"
+        self.bundle_manifest.write_text("\n".join((*BUILD_FILES, dependency)), encoding="utf-8")
+
+        self.assert_rejected(self.build_release(), dependency)
+        self.assertFalse(self.archive.exists())
 
     def test_rejects_wrong_archive_name(self):
         result = self.run_archive("verify", self.output / "project-gameface-v1.2.3.zip")

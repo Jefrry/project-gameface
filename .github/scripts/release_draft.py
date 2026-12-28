@@ -28,9 +28,23 @@ class Asset(TypedDict):
     size: int
 
 
-def gh(*args: str) -> str:
-    result = subprocess.run(["gh", *args], check=True, capture_output=True, encoding="utf-8")
+def gh(*args: str, token: Optional[str] = None) -> str:
+    env = {**os.environ, "GH_TOKEN": token} if token is not None else None
+    result = subprocess.run(["gh", *args], check=True, capture_output=True, encoding="utf-8", env=env)
     return result.stdout.strip()
+
+
+def require_immutable_releases(settings_token: str) -> None:
+    if not settings_token:
+        raise ValueError("Set the RELEASE_SETTINGS_TOKEN secret with read access to repository administration.")
+    try:
+        settings = json.loads(gh("api", f"{REPOSITORY_API_PATH}/immutable-releases", token=settings_token))
+    except subprocess.CalledProcessError as error:
+        raise ValueError(
+            "Could not verify immutable releases. Enable the repository setting and check RELEASE_SETTINGS_TOKEN."
+        ) from error
+    if settings.get("enabled") is not True:
+        raise ValueError("Enable immutable releases in the repository settings before preparing a draft.")
 
 
 def find_draft(tag: str) -> Optional[Release]:
@@ -74,9 +88,11 @@ def list_assets(release_path: str) -> list[Asset]:
     return [asset for page in pages for asset in page]
 
 
-def prepare_draft(tag: str, commit: str, verified_assets: Sequence[Path]) -> str:
+def prepare_draft(tag: str, commit: str, verified_assets: Sequence[Path], settings_token: str) -> str:
     """Replace the managed files with the complete, locally verified asset set."""
     draft = find_draft(tag)
+    # GitHub must reject asset writes if the owner publishes after our last draft check.
+    require_immutable_releases(settings_token)
     if not verify_tag(tag, commit):
         if draft is not None or find_draft(tag) is not None:
             raise ValueError(f"Draft {tag} has no Git tag. Restore a tag pointing to {commit} before retrying.")
@@ -132,13 +148,14 @@ def main() -> None:
     parser.add_argument("commit")
     parser.add_argument("assets", type=Path)
     args = parser.parse_args()
+    settings_token = os.environ.pop("RELEASE_SETTINGS_TOKEN", "")
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
         parser.error("GITHUB_STEP_SUMMARY must be set")
     try:
         with Path(summary_path).open("a", encoding="utf-8") as summary:
             assets = collect_release_assets(args.assets, args.tag, args.commit)
-            url = prepare_draft(args.tag, args.commit, assets)
+            url = prepare_draft(args.tag, args.commit, assets, settings_token)
             print(f"Prepared release draft for {args.tag}: {url}")
             summary.write(f"### [Release draft {args.tag}]({url})\n\n")
             summary.write(f"Build commit `{args.commit}`\n\n")

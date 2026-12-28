@@ -65,7 +65,7 @@ jobs:
           $assets = git -c core.quotepath=false ls-tree -r --name-only HEAD assets/
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $assets | Set-Content -Encoding utf8 dist/release-assets.txt
-          python .github/scripts/release_archive.py build dist/project_gameface dist/release --assets-list dist/release-assets.txt
+          python .github/scripts/release_archive.py build dist/project_gameface dist/release --assets-list dist/release-assets.txt --bundle-manifest dist/windows-bundle-files.txt
 
       - name: Record the build version and source commit
         shell: bash
@@ -120,6 +120,7 @@ jobs:
       - name: Prepare or refresh the GitHub release draft
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_SETTINGS_TOKEN: ${{ secrets.RELEASE_SETTINGS_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: python3 .github/scripts/release_draft.py "$RELEASE_TAG" "$BUILD_COMMIT" release-assets
