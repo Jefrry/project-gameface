@@ -66,6 +66,9 @@ gesture_name: [device_name, action_name, threshold, trigger_type]
 pyinstaller build.spec
 ```
 
+Maintainers can follow the [release guide](docs/releasing.md) to prepare, verify,
+and publish a release.
+
 ## Model used
 MediaPipe Face Landmark Detection API [Task Guide](https://developers.google.com/mediapipe/solutions/vision/face_landmarker)  
 [MediaPipe BlazeFace Model Card](https://storage.googleapis.com/mediapipe-assets/MediaPipe%20BlazeFace%20Model%20Card%20(Short%20Range).pdf)  
