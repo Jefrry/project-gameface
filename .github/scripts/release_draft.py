@@ -3,8 +3,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from typing import Sequence
 
-from release_archive import ARCHIVE_NAME, CHECKSUM_NAME, verify_release
+from release_assets import collect_release_assets
 
 
 REPOSITORY = "Jefrry/project-gameface"
@@ -16,8 +17,7 @@ def gh(*args: str) -> str:
     return result.stdout.strip()
 
 
-def create_draft(tag: str, commit: str, archive: Path) -> str:
-    verify_release(archive)
+def create_draft(tag: str, commit: str, assets: Sequence[Path]) -> str:
     pages = json.loads(gh("api", f"{REPOSITORY_API_PATH}/releases?per_page=100", "--paginate", "--slurp"))
     for page in pages:
         for release in page:
@@ -42,12 +42,12 @@ def create_draft(tag: str, commit: str, archive: Path) -> str:
         "release", "create", tag,
         "--repo", REPOSITORY, "--target", commit, "--verify-tag",
         "--draft", "--generate-notes", "--latest=false",
-        str(archive), str(archive.with_name(CHECKSUM_NAME)),
+        *map(str, assets),
     )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Create a Gameface release draft from verified Windows assets.")
+    parser = argparse.ArgumentParser(description="Create a Gameface release draft from all required release assets.")
     parser.add_argument("tag")
     parser.add_argument("commit")
     parser.add_argument("assets", type=Path)
@@ -57,11 +57,13 @@ def main() -> None:
         parser.error("GITHUB_STEP_SUMMARY must be set")
     try:
         with Path(summary_path).open("a", encoding="utf-8") as summary:
-            url = create_draft(args.tag, args.commit, args.assets / ARCHIVE_NAME)
+            assets = collect_release_assets(args.assets, args.tag, args.commit)
+            url = create_draft(args.tag, args.commit, assets)
             print(f"Created release draft for {args.tag}: {url}")
             summary.write(f"### [Release draft {args.tag}]({url})\n\n")
             summary.write(f"Build commit `{args.commit}`\n\n")
-            summary.write(f"- `{ARCHIVE_NAME}`\n- `{CHECKSUM_NAME}`\n")
+            for asset in assets:
+                summary.write(f"- `{asset.name}`\n")
     except subprocess.CalledProcessError as error:
         print(f"::error::GitHub CLI failed: {error.stderr.strip()}")
         raise SystemExit(1)

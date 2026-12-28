@@ -26,7 +26,10 @@ class ReleaseDraftTest(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.archive = root / ARCHIVE_NAME
+        assets = root / "release-assets"
+        assets.mkdir()
+        (assets / "build-info.txt").write_bytes(f"{TAG}\n{COMMIT}\n".encode("ascii"))
+        self.archive = assets / ARCHIVE_NAME
         self.checksum = self.archive.with_suffix(".zip.sha256")
         self.summary = root / "summary"
         self.summary.touch()
