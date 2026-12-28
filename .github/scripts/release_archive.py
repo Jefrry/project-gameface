@@ -8,6 +8,7 @@ import zlib
 
 
 ARCHIVE_NAME = "project-gameface-windows-x64.zip"
+CHECKSUM_NAME = f"{ARCHIVE_NAME}.sha256"
 APP_DIR = "project_gameface"
 FACTORY_PROFILE_FILES = {
     "_internal/configs/default/cursor.json",
@@ -108,7 +109,7 @@ def checksum_line(path: Path) -> str:
 
 def verify_release(path: Path, expected_assets: AbstractSet[str] = frozenset()) -> None:
     validate_archive(path, expected_assets)
-    checksum = path.with_suffix(".zip.sha256")
+    checksum = path.with_name(CHECKSUM_NAME)
     if not checksum.is_file() or checksum.read_text(encoding="ascii") != checksum_line(path):
         raise ValueError(f"Missing or mismatched SHA-256 checksum: {checksum}")
     print(f"Verified ZIP contents and SHA-256 for {path.name}")
@@ -129,7 +130,7 @@ def build_release(source: Path, output: Path, assets_list: Path) -> None:
             for file in sorted(source.rglob("*")):
                 if file.is_file():
                     archive.write(file, (Path(APP_DIR) / file.relative_to(source)).as_posix())
-        checksum = path.with_suffix(".zip.sha256")
+        checksum = path.with_name(CHECKSUM_NAME)
         with checksum.open("w", encoding="ascii", newline="\n") as sidecar:
             sidecar.write(checksum_line(path))
         verify_release(path, expected_assets)

@@ -9,6 +9,10 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-2022
+    outputs:
+      tag: ${{ steps.metadata.outputs.tag }}
+      commit: ${{ steps.metadata.outputs.commit }}
+      artifact-id: ${{ steps.assets.outputs.artifact-id }}
 
     steps:
       - name: Check out the selected commit
@@ -44,6 +48,7 @@ jobs:
           python .github/scripts/release_archive.py build dist/project_gameface dist/release --assets-list dist/release-assets.txt
 
       - name: Upload the verified Windows x64 release assets
+        id: assets
         uses: actions/upload-artifact@v4
         with:
           name: project-gameface-windows-x64-${{ steps.metadata.outputs.tag }}-${{ steps.metadata.outputs.commit }}
@@ -52,3 +57,33 @@ jobs:
             dist/release/project-gameface-windows-x64.zip.sha256
           if-no-files-found: error
           compression-level: 0
+
+  draft-release:
+    needs: build-windows
+    if: github.repository == 'Jefrry/project-gameface' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-draft-${{ needs.build-windows.outputs.tag }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Check out the build commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.build-windows.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download the verified Windows x64 release assets
+        uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.build-windows.outputs.artifact-id }}
+          path: release-assets
+
+      - name: Create the GitHub release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build-windows.outputs.tag }}
+          BUILD_COMMIT: ${{ needs.build-windows.outputs.commit }}
+        run: python3 .github/scripts/release_draft.py "$RELEASE_TAG" "$BUILD_COMMIT" release-assets
