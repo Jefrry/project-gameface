@@ -64,6 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # Keep every change to a draft inside the same tag-scoped job.
     concurrency:
       group: release-draft-${{ needs.build-windows.outputs.tag }}
       cancel-in-progress: false
@@ -81,7 +82,7 @@ jobs:
           artifact-ids: ${{ needs.build-windows.outputs.artifact-id }}
           path: release-assets
 
-      - name: Create the GitHub release draft
+      - name: Prepare or refresh the GitHub release draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build-windows.outputs.tag }}
