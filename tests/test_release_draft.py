@@ -1,3 +1,4 @@
+from functools import partial
 import hashlib
 import io
 import json
@@ -13,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from zipfile import ZipFile
 
 from tests.test_release_archive import ARCHIVE_NAME, BUILD_FILES
+from tests.test_release_assets import MACOS, WINDOWS, collect_release_assets
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/release_draft.py"
@@ -31,7 +33,10 @@ class ReleaseDraftTest(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.archive = root / ARCHIVE_NAME
+        assets = root / "release-assets"
+        assets.mkdir()
+        (assets / "build-info.txt").write_bytes(f"{TAG}\n{COMMIT}\n".encode("ascii"))
+        self.archive = assets / ARCHIVE_NAME
         self.checksum = self.archive.with_suffix(".zip.sha256")
         self.summary = root / "summary"
         self.summary.touch()
@@ -129,8 +134,8 @@ class ReleaseDraftTest(unittest.TestCase):
             self.fail(f"Unexpected GitHub command: {command}")
         return subprocess.CompletedProcess(command, 0, stdout, "")
 
-    def run_draft(self):
-        argv = [str(SCRIPT), TAG, COMMIT, str(self.archive.parent)]
+    def run_draft(self, assets=None):
+        argv = [str(SCRIPT), TAG, COMMIT, str(assets or self.archive.parent)]
         with patch.object(sys, "argv", argv), patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
             with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary)), patch(
                 "subprocess.run", side_effect=self.github
@@ -243,6 +248,46 @@ class ReleaseDraftTest(unittest.TestCase):
             self.assert_rejected()
             self.archive.unlink()
             self.assert_rejected()
+
+    def test_refreshes_an_existing_draft_only_with_the_complete_platform_set(self):
+        draft = self.existing_draft()
+        original_assets = self.uploaded
+        assets = self.archive.parent
+        windows_dir = assets / f"{ARCHIVE_NAME}-{TAG}-{COMMIT}"
+        windows_dir.mkdir()
+        for path in (self.archive, self.checksum, assets / "build-info.txt"):
+            path.rename(windows_dir / path.name)
+
+        collect_matrix = partial(collect_release_assets, targets=(WINDOWS, MACOS))
+        with patch("release_assets.collect_release_assets", collect_matrix):
+            with patch.object(self, "github", side_effect=AssertionError("GitHub must not be called")):
+                with self.assertRaises(SystemExit) as failure:
+                    self.run_draft(assets)
+            self.assertEqual(failure.exception.code, 1)
+            self.assertEqual(self.uploaded, original_assets)
+            self.assertEqual(self.summary.read_text(encoding="utf-8"), "")
+
+            macos_dir = assets / f"{MACOS.archive_name}-{TAG}-{COMMIT}"
+            macos_dir.mkdir()
+            (macos_dir / "build-info.txt").write_bytes(f"{TAG}\n{COMMIT}\n".encode("ascii"))
+            macos_archive = macos_dir / MACOS.archive_name
+            with ZipFile(macos_archive, "w") as archive:
+                archive.writestr("Gameface.app/Contents/MacOS/Gameface", b"fixture")
+            macos_checksum = macos_archive.with_suffix(".zip.sha256")
+            digest = hashlib.sha256(macos_archive.read_bytes()).hexdigest()
+            macos_checksum.write_bytes(f"{digest}  {macos_archive.name}\n".encode("ascii"))
+            self.run_draft(assets)
+
+        expected_assets = (
+            windows_dir / self.archive.name,
+            windows_dir / self.checksum.name,
+            macos_archive,
+            macos_checksum,
+        )
+        self.assertEqual(self.uploaded, {path.name: path.read_bytes() for path in expected_assets})
+        self.assertEqual(self.releases, [[], [draft]])
+        self.assertEqual(draft["body"], "Owner's edits")
+        self.assertIn(URL, self.summary.read_text(encoding="utf-8"))
 
     def test_refuses_to_create_a_draft_if_the_run_summary_cannot_be_opened(self):
         self.summary = self.summary.parent / "missing-directory" / "summary"

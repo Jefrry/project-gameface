@@ -6,8 +6,10 @@ from typing import AbstractSet
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 import zlib
 
+from release_targets import WINDOWS_X64
 
-ARCHIVE_NAME = "project-gameface-windows-x64.zip"
+
+ARCHIVE_NAME = WINDOWS_X64.archive_name
 CHECKSUM_NAME = f"{ARCHIVE_NAME}.sha256"
 APP_DIR = "project_gameface"
 FACTORY_PROFILE_FILES = {
@@ -107,11 +109,15 @@ def checksum_line(path: Path) -> str:
     return f"{digest.hexdigest()}  {path.name}\n"
 
 
-def verify_release(path: Path, expected_assets: AbstractSet[str] = frozenset()) -> None:
-    validate_archive(path, expected_assets)
-    checksum = path.with_name(CHECKSUM_NAME)
+def verify_checksum(path: Path) -> None:
+    checksum = path.with_name(f"{path.name}.sha256")
     if not checksum.is_file() or checksum.read_text(encoding="ascii") != checksum_line(path):
         raise ValueError(f"Missing or mismatched SHA-256 checksum: {checksum}")
+
+
+def verify_release(path: Path, expected_assets: AbstractSet[str] = frozenset()) -> None:
+    validate_archive(path, expected_assets)
+    verify_checksum(path)
     print(f"Verified ZIP contents and SHA-256 for {path.name}")
 
 

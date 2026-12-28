@@ -6,7 +6,7 @@ import subprocess
 from typing import Optional, Sequence, TypedDict
 from urllib.parse import quote
 
-from release_archive import ARCHIVE_NAME, CHECKSUM_NAME, verify_release
+from release_assets import collect_release_assets
 
 
 REPOSITORY = "Jefrry/project-gameface"
@@ -127,7 +127,7 @@ def prepare_draft(tag: str, commit: str, verified_assets: Sequence[Path]) -> str
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Prepare a Gameface release draft from verified Windows assets.")
+    parser = argparse.ArgumentParser(description="Prepare a Gameface release draft from all required release assets.")
     parser.add_argument("tag")
     parser.add_argument("commit")
     parser.add_argument("assets", type=Path)
@@ -137,13 +137,13 @@ def main() -> None:
         parser.error("GITHUB_STEP_SUMMARY must be set")
     try:
         with Path(summary_path).open("a", encoding="utf-8") as summary:
-            archive = args.assets / ARCHIVE_NAME
-            verify_release(archive)
-            url = prepare_draft(args.tag, args.commit, (archive, args.assets / CHECKSUM_NAME))
+            assets = collect_release_assets(args.assets, args.tag, args.commit)
+            url = prepare_draft(args.tag, args.commit, assets)
             print(f"Prepared release draft for {args.tag}: {url}")
             summary.write(f"### [Release draft {args.tag}]({url})\n\n")
             summary.write(f"Build commit `{args.commit}`\n\n")
-            summary.write(f"- `{ARCHIVE_NAME}`\n- `{CHECKSUM_NAME}`\n")
+            for asset in assets:
+                summary.write(f"- `{asset.name}`\n")
     except subprocess.CalledProcessError as error:
         print(f"::error::GitHub CLI failed: {error.stderr.strip()}")
     except (OSError, ValueError) as error:
